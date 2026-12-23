@@ -21,9 +21,9 @@ pub fn build(
 /// Returns how many records were found. See `search`.
 @export("bh_search")
 pub fn search(
-    text: [u8], sizes: [u8], letters: [u32], records: [u16], weights: [u8], query: [u8], mut memory: [u8], mut joins: [u64],
-    mut grades: [u16], mut any: [u16], mut best: [u64],
+    text: [u8], sizes: [u8], letters: [u32], records: [u16], weights: [u8], query: [u8], least: u32, mut memory: [u8], mut joins: [u64],
+    mut grades: [u16], mut best: [u64],
 ) -> u32 {
     let index = bloodhound.Index { text, sizes, letters, records }
-    bloodhound.search(index, weights, query, mut memory, mut joins, mut grades, mut any, mut best).to_u32()
+    bloodhound.search(index, weights, query, least, mut memory, mut joins, mut grades, mut best).to_u32()
 }

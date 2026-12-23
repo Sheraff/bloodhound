@@ -43,6 +43,11 @@ class Memory {
 		this.#end = this.size
 	}
 
+	/** Where the next part starts. */
+	get end(): number {
+		return this.#end
+	}
+
 	get size(): number {
 		return this.exports.memory.buffer.byteLength
 	}
@@ -50,7 +55,7 @@ class Memory {
 	/** The address of zeroed memory for a number of bytes, right after what was taken before. */
 	take(bytes: number): number {
 		const at = this.#end
-		this.#end += Math.ceil(bytes / 8) * 8
+		this.#end += Math.max(0, Math.ceil(bytes / 8) * 8)
 		const missing = this.#end - this.size
 		if (missing > 0) this.exports.memory.grow(Math.ceil(missing / PAGE))
 		return at
@@ -72,12 +77,14 @@ const slice = (memory: Memory, length: number, size = 1): Slice => [memory.take(
 type Index = [part: Slice, size: number][]
 
 function build(work: Memory, { parts, count }: Source): Index {
-	const folded = parts.map(fold)
-	// A unit of UTF-16 takes at most three bytes in UTF-8.
-	const room = folded.reduce((sum, part) => sum + part.length * 3, 0)
-	const source = work.take(room)
+	const source = work.take(0)
 	let bytes = 0
-	for (const part of folded) bytes += encoder.encodeInto(part, work.bytes(source + bytes, room - bytes)).written
+	for (const part of parts) {
+		const folded = fold(part)
+		// A unit of UTF-16 takes at most three bytes in UTF-8. What is left over is used by the next part.
+		work.take(folded.length * 3 - (work.end - source - bytes))
+		bytes += encoder.encodeInto(folded, work.bytes(source + bytes, folded.length * 3)).written
+	}
 
 	const built = slice(work, 4, 4)
 	// Most lists have few different words. If this one has more, it needs another try with more room.
@@ -107,7 +114,6 @@ export class Matcher {
 	#query: number
 	/** What the engine remembers of the last search. */
 	#state: number[]
-	#any: Slice
 	#best: Slice
 	/** Last in memory, to have it grow with the number of words in a query. */
 	#grades: number
@@ -130,10 +136,9 @@ export class Matcher {
 		this.#words = parts[1]![1]
 		this.#query = memory.take(QUERY_BYTES)
 		this.#state = [...slice(memory, MAX_TOKENS * TOKEN_BYTES), ...slice(memory, MAX_TOKENS * TOKEN_JOINS, 8)]
-		this.#any = slice(memory, this.#words, 2)
 		this.#best = slice(memory, source.limit, 8)
 		this.#grades = memory.take(0)
-		this.#threshold = source.threshold * PERFECT
+		this.#threshold = Math.ceil(Math.max(source.threshold, 0) * PERFECT)
 	}
 
 	/** How much memory this uses, in bytes. */
@@ -152,12 +157,12 @@ export class Matcher {
 		}
 		const { written } = encoder.encodeInto(folded, this.#memory.bytes(this.#query, QUERY_BYTES))
 		const found = this.#memory.exports.bh_search(
-			...this.#fixed, this.#query, written, ...this.#state, this.#grades, this.#room * this.#words, ...this.#any, ...this.#best,
+			...this.#fixed, this.#query, written, this.#threshold, ...this.#state, this.#grades, this.#room * this.#words, ...this.#best,
 		)
 		// Each result is a number of 64 bits, with the place in the low half and the score in the high one.
 		const best = new Uint32Array(this.#memory.exports.memory.buffer, this.#best[0], found * 2)
 		const matches: Match[] = []
-		for (let i = 0; i < best.length && best[i + 1]! >= this.#threshold; i += 2) {
+		for (let i = 0; i < best.length; i += 2) {
 			matches.push({ index: best[i]!, score: Math.min(best[i + 1]! / PERFECT, 1) })
 		}
 		return matches

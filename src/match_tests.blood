@@ -1,9 +1,12 @@
 /// The comparisons, against the test suites of the code they replace and against slow versions that are easy to trust.
 namespace bloodhound
 
+/// More edits than there can be.
+priv const ANY: u64 = 0xffff
+
 fn distance(a: str, b: str) -> u64 {
     if a.is_empty() { return characters(b).len() }
-    Pattern.new(a).compare(b).distance
+    Pattern.new(a).compare(b, ANY).distance
 }
 
 fn longest(a: str, b: str) -> str {
@@ -110,11 +113,11 @@ test "longest common substrings outside of ASCII" {
 }
 
 test "a pattern is found where a word starts" {
-    let c = Pattern.new("radi").compare("radiohead")
+    let c = Pattern.new("radi").compare("radiohead", ANY)
     assert c.start == 0 && c.after == 5 && c.distance == 5 && c.inside
-    let c = Pattern.new("raido").compare("radiohead")
+    let c = Pattern.new("raido").compare("radiohead", ANY)
     assert c.start == 1 && c.after == 4 && !c.inside
-    assert Pattern.new("head").compare("radiohead").inside
+    assert Pattern.new("head").compare("radiohead", ANY).inside
 }
 
 /// Text that is likely to have something in common with other such text.
@@ -129,12 +132,12 @@ test "comparing gives the same as the slow way" (seed: u64) {
     let r = std.rand.seeded(seed)
     for _ in 0..400 {
         let (a, b) = (sample(mut r, 12), sample(mut r, 20))
-        assert Pattern.new(a).compare(b) == reference(a, b)
+        assert Pattern.new(a).compare(b, ANY) == reference(a, b)
         let (len, _) = Pattern.new(a).shared(b)
         assert len == reference_shared(a, b)
     }
     for _ in 0..10 {
         let (a, b) = (sample(mut r, 64), sample(mut r, 64))
-        assert Pattern.new(a).compare(b) == reference(a, b)
+        assert Pattern.new(a).compare(b, ANY) == reference(a, b)
     }
 }

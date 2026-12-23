@@ -1,6 +1,9 @@
 /// The index: every distinct word once, and records as sequences of word numbers.
 namespace bloodhound
 
+/// How many words are looked at together. There are empty ones at the end if that is not a whole block.
+const BLOCK: u64 = 16
+
 /// What `search` reads. All of it is plain data, so it can be saved and moved between threads.
 @derive(Copy)
 struct Index {
@@ -10,16 +13,17 @@ struct Index {
     sizes: [u8]
     /// Which characters they have, by `letter_bit`.
     letters: [u32]
-    /// For each record: for each value that has words `FIELD + n` and the words, and then `END`.
+    /// The words of each value that has any, after `FIELD + n`, or `RECORD + n` for the first of a record.
     ///
-    /// Words from `WIDE` on take two entries: what is above the low 15 bits is added to `WIDE`. The second entry has those
-    /// bits, so it never looks like an `END`.
+    /// Words from `WIDE` on take two entries. The first has the remainder of dividing what is above `WIDE` by `WIDE_CODES`, so
+    /// that it tells most of these words apart. The second has the quotient, which never looks like the start of a value.
     records: [u16]
 }
 
 const WIDE: u32 = 0xf000
+const WIDE_CODES: u32 = 0xe00
 const FIELD: u16 = 0xff00
-const END: u16 = 0xffff
+const RECORD: u16 = 0xfe00
 const MAX_FIELDS: u64 = 255
 
 /// Set for words that are not only ASCII.
@@ -65,6 +69,7 @@ fn build(
     let most = std.num.min(table.len() / 4 * 3, std.num.min(sizes.len(), std.num.min(letters.len(), starts.len())))
     let field = 0u64
     let named = false
+    let mark = RECORD
     loop {
         // A word can take two entries, and be the first of its value.
         if done.records + 3 > records.len() { return .None }
@@ -94,7 +99,8 @@ fn build(
                 }
                 if !named {
                     named = true
-                    records[done.records] = FIELD + std.num.min(field, MAX_FIELDS - 1).to_u16()
+                    records[done.records] = mark + std.num.min(field, MAX_FIELDS - 1).to_u16()
+                    mark = FIELD
                     done.records = done.records + 1
                 }
                 if id < WIDE.to_u64() {
@@ -102,8 +108,8 @@ fn build(
                     done.records = done.records + 1
                 } else {
                     let rest = id.to_u32() - WIDE
-                    records[done.records] = (WIDE + (rest >> 15)).to_u16()
-                    records[done.records + 1] = (rest & 0x7fff).to_u16()
+                    records[done.records] = (WIDE + rest % WIDE_CODES).to_u16()
+                    records[done.records + 1] = (rest / WIDE_CODES).to_u16()
                     done.records = done.records + 2
                 }
             },
@@ -112,11 +118,18 @@ fn build(
             .RecordEnd => {
                 named = false
                 field = 0
-                records[done.records] = END
-                done.records = done.records + 1
+                if mark == RECORD {
+                    records[done.records] = RECORD
+                    done.records = done.records + 1
+                }
+                mark = RECORD
                 done.count = done.count + 1
             },
-            .End => { return .Some(done) },
+            .End => {
+                // Empty words, so that they can be read in blocks.
+                done.words = (done.words + BLOCK - 1) / BLOCK * BLOCK
+                return if done.words <= std.num.min(sizes.len(), letters.len()) { .Some(done) } else { .None }
+            },
         }
     }
 }

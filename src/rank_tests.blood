@@ -75,8 +75,8 @@ test "the same search twice, and after others, gives the same" {
     let items = ["alpha beta", "beta gamma", "gamma delta", "delta alpha"]
     let list = List.new(items)
     let first = list.search("alpha gamma", 4)
-    list.search("beta", 4)
-    list.search("gamma alpha beta delta alpha", 4)
+    let _ = list.search("beta", 4)
+    let _ = list.search("gamma alpha beta delta alpha", 4)
     assert list.search("alpha gamma", 4) == first
 }
 
@@ -98,5 +98,33 @@ test "every record is counted, whatever is around it" (seed: u64) {
     for _ in 0..20 {
         let wanted = r.below(items.len())
         assert list.search("item${wanted}", 1)[0].index == wanted
+    }
+}
+
+test "records that are left out early would not have been among the best" (seed: u64) {
+    // Few words, some much more common than others, so that there are many matches of all grades.
+    let r = std.rand.seeded(seed)
+    let words = [
+        "a", "a", "a", "the", "the", "the", "me", "me", "them", "then", "love", "lover", "lovely", "clover", "low", "slow", "slowly",
+        "x", "xy", "axe", "&", "thea", "melo", "ve",
+    ]
+    let items: Vec<str> = []
+    for _ in 0..6000 {
+        let item = ""
+        for _ in 0..1 + r.below(9) {
+            item.push(words[r.below(words.len())])
+            item.push(if r.below(4) == 0 { "\u{1f}" } else { " " })
+        }
+        items.push(item)
+    }
+    let list = List.new(items)
+    for _ in 0..12 {
+        let query = ""
+        for _ in 0..1 + r.below(4) {
+            query.push(words[r.below(words.len())])
+            if r.below(4) > 0 { query.push(" ") }
+        }
+        let all = list.search(query, items.len())
+        for limit in [1u64, 3, 40] { assert list.search(query, limit) == all.slice(0, std.num.min(limit, all.len())) }
     }
 }

@@ -36,7 +36,7 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
             "--help" => { std.sys.Stdio.write_out(HELP)?; return 0 },
             "--scores" => { scores = true },
             "-n" => {
-                let count = if i < args.len() { std.num.parse_u64(args[i]) catch { _ => 0 } } else { 0 }
+                let count = if i < args.len() { std.num.parse_u64(args[i]) catch { std.Malformed { .. } | std.Overflow => 0 } } else { 0 }
                 if count == 0 { std.sys.Stdio.eprintln("bloodhound: -n needs a number"); return 2 }
                 limit = count
                 i = i + 1

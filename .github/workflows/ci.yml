@@ -16,6 +16,8 @@ concurrency:
 
 env:
   BLOOD: 0.0.20
+  BLOOD_CC: clang-19
+  BLOOD_WASM_LD: wasm-ld-19
   CHECKSUM: 84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7
 
 jobs:
@@ -28,10 +30,11 @@ jobs:
         with:
           node-version: 26
 
+      # Clang 18 does not understand what Blood 0.0.20 makes for WebAssembly.
       - name: Install Clang and wasm-ld
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends clang lld
+          sudo apt-get install -qy --no-install-recommends clang-19 lld-19
 
       - name: Install Blood
         run: |

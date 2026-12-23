@@ -71,8 +71,11 @@ struct Compared {
 /// All rows of the edit distance matrix are computed at once, as the bits of a few numbers that say where it goes up and
 /// down. This is Hyyrö's version of Myers' algorithm, "A Bit-Vector Algorithm for Computing Levenshtein and Damerau Edit
 /// Distances" (2003). For the pattern anywhere in the word it is Baeza-Yates and Gonnet's Shift-And.
+///
+/// This may stop early, with wrong results, if both distances are sure to be more than `most`.
+@inline
 @overflow(wrap)
-fn Pattern.compare(p: Pattern, word: [u8]) -> Compared {
+fn Pattern.compare(p: Pattern, word: [u8], most: u64) -> Compared {
     let last = p.len - 1
     let up = 0xffff_ffff_ffff_ffffu64
     let down = 0u64
@@ -97,6 +100,8 @@ fn Pattern.compare(p: Pattern, word: [u8]) -> Compared {
         let right_down = diagonal & up
         distance = distance + (right_up >> last & 1) - (right_down >> last & 1)
         if distance < start { start = distance; start_at = len }
+        // Each character makes a difference of one at most.
+        if distance > most + word.len() - at && start > most { break }
         right_up = right_up << 1 | 1
         up = right_down << 1 | ~(diagonal | right_up)
         down = right_up & diagonal
@@ -145,10 +150,11 @@ fn tolerance(len: u64) -> u64 {
     if len < 3 { 0 } else if len < 6 { 1 } else if len < 9 { 2 } else { 3 }
 }
 
+/// `whole` is whether the word has all letters of the pattern. Otherwise the pattern cannot be inside.
 @inline
 @overflow(wrap)
-priv fn grade(p: Pattern, word: [u8], allowed: u64) -> u32 {
-    let c = p.compare(word)
+priv fn grade(p: Pattern, word: [u8], allowed: u64, whole: bool) -> u32 {
+    let c = p.compare(word, if whole { 0xffff } else { allowed })
     if c.distance == 0 { return EXACT }
     let after = std.num.min(c.after, 10).to_u32()
     if c.start == 0 { return START - after * 4 }
@@ -167,11 +173,10 @@ priv fn grade(p: Pattern, word: [u8], allowed: u64) -> u32 {
     best
 }
 
-/// Where a word of the index fits in a word of the query, to find `linkinpark` in `Linkin Park`.
 const JOIN: u64 = 3
 const MAX_JOINS: u64 = 64
 
-/// How many characters two texts have in common at their starts.
+/// How many bytes two texts have in common at their starts.
 @inline
 priv fn common(a: [u8], b: [u8]) -> u64 {
     let most = std.num.min(a.len(), b.len())
@@ -180,67 +185,157 @@ priv fn common(a: [u8], b: [u8]) -> u64 {
     n
 }
 
+/// Which words of the block at `at` have all but `allowed` of `some` letters.
+@inline
+@overflow(wrap)
+priv fn having(letters: [u32], at: u64, some: u32, allowed: u32) -> u32 {
+    let wanted = std.simd.u32x8.splat(some & ~FOREIGN)
+    let none = std.simd.u32x8.splat(0)
+    let low = std.simd.u32x8.load_slice(letters, at)
+    let high = std.simd.u32x8.load_slice(letters, at + 8)
+    if allowed == 0 {
+        ((wanted & ~low) == none).bitmask() | ((wanted & ~high) == none).bitmask() << 8
+    } else {
+        let most = std.simd.u32x8.splat(allowed)
+        ((wanted & ~low).popcount() <= most).bitmask() | ((wanted & ~high).popcount() <= most).bitmask() << 8
+    }
+}
+
+/// Which words of the block at `at` have no other letters than `some`.
+@inline
+@overflow(wrap)
+priv fn only(letters: [u32], at: u64, some: u32) -> u32 {
+    let others = std.simd.u32x8.splat(~some & ~FOREIGN)
+    let none = std.simd.u32x8.splat(0)
+    let low = std.simd.u32x8.load_slice(letters, at)
+    let high = std.simd.u32x8.load_slice(letters, at + 8)
+    ((others & low) == none).bitmask() | ((others & high) == none).bitmask() << 8
+}
+
+@inline
+@overflow(wrap)
+priv fn total(sizes: [u8], at: u64) -> u64 {
+    let block = sizes[at..at + BLOCK]
+    let sum = 0u32
+    for i in 0..BLOCK { sum = sum + block[i].to_u32() }
+    sum.to_u64()
+}
+
+/// Where a word of the index fits in a word of the query, to find `linkinpark` in `Linkin Park`.
+///
+/// What fits is a number in a list of `JOIN` numbers each: the places in `token` where the whole word is, those from which
+/// on its start is all the rest, and its size. The first has the size of `token` instead.
+priv struct Joiner {
+    /// The places of each byte in the token.
+    places: [u64; 256]
+    used: u64
+}
+
+@overflow(wrap)
+priv fn Joiner.fit(mut to: Joiner, token: [u8], word: [u8], mut joins: [u64]) -> u16 {
+    // `polopan` can go on after the `&` of `Polo & Pan`.
+    let ampersand = word.len() == 1 && word[0] == AND
+    let whole = if ampersand { 0xffff_ffff_ffff_fffeu64 } else { 0 }
+    let rest = 0u64
+    let left = to.places[word[0].to_u64()]
+    while left != 0 {
+        let from = left.trailing_zeros()
+        left = left & (left - 1)
+        let n = common(token[from..], word)
+        if n == word.len() && n < token.len() { whole = whole | 1 << from }
+        else if from > 0 && n > 1 && from + n == token.len() { rest = rest | 1 << from }
+    }
+    if whole | rest == 0 { return 0 }
+    let size = if whole == 0 || ampersand { 0 } else { word.len() }
+    let j = 1u64
+    while j < to.used && (joins[j * JOIN] != whole || joins[j * JOIN + 1] != rest || joins[j * JOIN + 2] != size) { j = j + 1 }
+    if j == MAX_JOINS { return 0 }
+    if j == to.used {
+        joins[j * JOIN] = whole
+        joins[j * JOIN + 1] = rest
+        joins[j * JOIN + 2] = size
+        to.used = j + 1
+    }
+    j.to_u16() << 8
+}
+
+/// The letters that a word needs to start with the end of `token`, of which there have to be two bytes.
+@overflow(wrap)
+priv fn tail(token: [u8]) -> u32 {
+    let last = token.len() - 1
+    while last > 0 && token[last] & 0xc0 == 0x80 { last = last - 1 }
+    if token[last] < 128 && token[last - 1] < 128 { last = last - 1 }
+    letters_of(token[last..])
+}
+
 /// Grades every word of the index for one word of the query.
 ///
-/// A grade is in the low byte of `grades`. If the word can be a part of `token`, the high byte is the number of an entry
-/// in `joins`: the places in `token` where the whole word is, those from which on its start is all the rest, and its size.
-/// The first entry has the size of `token` instead.
+/// A grade is in the low byte of `grades`. The high one is for words that can be a part of `token`: see `Joiner`.
 @overflow(wrap)
 fn scan(index: Index, token: [u8], mut grades: [u16], mut joins: [u64]) {
     let p = Pattern.new(token)
     let allowed = tolerance(p.len)
     let count = index.sizes.len()
-    let used = 1u64
     joins[0] = token.len()
     let joinable = token.len() > 2 && token.len() < 64
-    // The places of each byte in the token.
-    let places = [0u64; 256]
+    let joiner = Joiner { places: [0u64; 256], used: 1 }
+    let end = 0u32
     if joinable {
-        for from in 0..token.len() { places[token[from].to_u64()] = places[token[from].to_u64()] | 1 << from }
+        for from in 0..token.len() { joiner.places[token[from].to_u64()] = joiner.places[token[from].to_u64()] | 1 << from }
+        end = tail(token)
     }
     let and = token == b"and"
+    let parts = p.letters | letter_bit(AND.to_u32())
     let at = 0u64
     let top = 0u32
-    for i in 0..count {
-        let size = index.sizes[i].to_u64()
-        let letters = index.letters[i]
-        let word = index.text[at..at + size]
-        at = at + size
-        let result = 0u32
-        if (p.letters & ~letters & ~FOREIGN).popcount().to_u64() <= allowed {
-            result = grade(p, word, allowed)
-            top = std.num.max(top, result)
+    let from = 0u64
+    while from < count {
+        let near = having(index.letters, from, p.letters, allowed.to_u32())
+        let part = if joinable { having(index.letters, from, end, 0) | only(index.letters, from, parts) } else { 0 }
+        if near | part == 0 {
+            std.simd.u16x16.store_slice(std.simd.u16x16.splat(0), mut grades, from)
+            at = at + total(index.sizes, from)
+            from = from + BLOCK
+            continue
         }
-        let left = places[word[0].to_u64()]
-        let ampersand = size == 1 && word[0] == AND
-        if ampersand && and { result = EXACT }
-        if left != 0 || ampersand && joinable {
-            // `polopan` can go on after the `&` of `Polo & Pan`.
-            let whole = if ampersand { 0xffff_ffff_ffff_ffffu64 } else { 0 }
-            let rest = 0u64
-            while left != 0 {
-                let from = left.trailing_zeros()
-                left = left & (left - 1)
-                let n = common(token[from..], word)
-                if n == size && size < token.len() { whole = whole | 1 << from }
-                else if from > 0 && n > 1 && from + n == token.len() { rest = rest | 1 << from }
+        for i in from..from + BLOCK {
+            let size = index.sizes[i].to_u64()
+            if size == 0 { grades[i] = 0; continue }
+            let word = index.text[at..at + size]
+            at = at + size
+            let result = 0u32
+            if near & 1 != 0 && size + allowed >= p.len {
+                result = if p.len < 3 && (index.letters[i] | p.letters) & FOREIGN == 0 { grade_short(token, word) }
+                    else { grade(p, word, allowed, p.letters & ~index.letters[i] & ~FOREIGN == 0) }
+                top = std.num.max(top, result)
             }
-            if whole | rest != 0 {
-                let part = if whole == 0 || ampersand { 0 } else { size }
-                let j = 1u64
-                while j < used && (joins[j * JOIN] != whole || joins[j * JOIN + 1] != rest || joins[j * JOIN + 2] != part) { j = j + 1 }
-                if j == used && used < MAX_JOINS {
-                    joins[j * JOIN] = whole
-                    joins[j * JOIN + 1] = rest
-                    joins[j * JOIN + 2] = part
-                    used = used + 1
-                }
-                if j < used { result = result | j.to_u32() << 8 }
-            }
+            if and && size == 1 && word[0] == AND { result = EXACT }
+            if part & 1 != 0 { result = result | joiner.fit(token, word, mut joins).to_u32() }
+            grades[i] = result.to_u16()
+            near = near >> 1
+            part = part >> 1
         }
-        grades[i] = result.to_u16()
+        from = from + BLOCK
     }
-    if top < SHARED && p.len > 3 { scan_shared(index, p, mut grades) }
+    if top < SHARED && p.len > 3 { scan_shared(index, p, token, mut grades) }
+}
+
+/// The same as `grade`, for one or two letters of ASCII, which have to match exactly.
+@inline
+@overflow(wrap)
+priv fn grade_short(token: [u8], word: [u8]) -> u32 {
+    let n = token.len()
+    if n > word.len() { return 0 }
+    let more = (word.len() - n).to_u32()
+    if word[0] == token[0] && word[n - 1] == token[n - 1] {
+        return if more == 0 { EXACT } else { START - std.num.min(more, 10) * 4 }
+    }
+    if n == 2 {
+        for i in 2..word.len() {
+            if word[i - 1] == token[0] && word[i] == token[1] { return INSIDE - 40 - std.num.min(more, 12) * 4 }
+        }
+    }
+    0
 }
 
 /// The most that sharing some text is worth.
@@ -248,16 +343,44 @@ priv const SHARED: u32 = 130
 
 /// When nothing is really like a word of the query, looks for words that at least have a part of it.
 @overflow(wrap)
-priv fn scan_shared(index: Index, p: Pattern, mut grades: [u16]) {
-    let at = 0u64
+priv fn scan_shared(index: Index, p: Pattern, token: [u8], mut grades: [u16]) {
     let least = std.num.max(p.len / 2, 3)
-    for i in 0..index.sizes.len() {
-        let size = index.sizes[i].to_u64()
-        let (len, _) = if size < least { (0u64, 0u64) } else { p.shared(index.text[at..at + size]) }
+    // The letters of each part of the least size. A word needs those of one of them.
+    let bits = [0u32; 64]
+    let at = 0u64
+    for i in 0..p.len {
+        let (c, size) = decode(token, at)
+        bits[i] = letter_bit(c)
         at = at + size
-        if len < least { continue }
-        let result = (SHARED.to_u64() * len / p.len - std.num.min(size - len, 10)).to_u32()
-        let old = grades[i].to_u32()
-        if result > old & 0xff { grades[i] = (old & 0xff00 | result).to_u16() }
+    }
+    let parts = [0u32; 64]
+    let count = p.len - least + 1
+    for i in 0..count { for j in i..i + least { parts[i] = parts[i] | bits[j] } }
+
+    let words = index.sizes.len()
+    at = 0
+    let from = 0u64
+    while from < words {
+        let some = 0u32
+        for i in 0..count { some = some | having(index.letters, from, parts[i], 0) }
+        if some == 0 {
+            at = at + total(index.sizes, from)
+            from = from + BLOCK
+            continue
+        }
+        for i in from..from + BLOCK {
+            let size = index.sizes[i].to_u64()
+            let word = index.text[at..at + size]
+            at = at + size
+            let maybe = some & 1 != 0 && size >= least
+            some = some >> 1
+            if !maybe { continue }
+            let (len, _) = p.shared(word)
+            if len < least { continue }
+            let result = (SHARED.to_u64() * len / p.len - std.num.min(size - len, 10)).to_u32()
+            let old = grades[i].to_u32()
+            if result > old & 0xff { grades[i] = (old & 0xff00 | result).to_u16() }
+        }
+        from = from + BLOCK
     }
 }

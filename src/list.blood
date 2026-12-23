@@ -18,7 +18,7 @@ pub struct Match {
 }
 
 /// The lowest score that `List.search` returns: a fifth of the best.
-priv const LEAST: u64 = 7645
+priv const LEAST: u32 = 7645
 
 /// Items can have several fields, with `\u{1f}` between them.
 pub fn List.new(items: [str]) -> List {
@@ -66,8 +66,7 @@ pub fn List.search(list: List, query: str, limit: u64) -> Vec<Match> {
     let memory = std.Vec.filled<u8>(MAX_TOKENS * MEMORY, 0)
     let joins = std.Vec.filled<u64>(MAX_TOKENS * MAX_JOINS * JOIN, 0)
     let grades = std.Vec.filled<u16>(tokens * count, 0)
-    let any = std.Vec.filled<u16>(count, 0)
     let best = std.Vec.filled<u64>(limit, 0)
-    let found = bloodhound.search(index, [], folded, mut memory, mut joins, mut grades, mut any, mut best)
-    [Match { index: key & 0xffff_ffff, score: key >> 32 } for key in best[0..found] if key >> 32 >= LEAST]
+    let found = bloodhound.search(index, [], folded, LEAST, mut memory, mut joins, mut grades, mut best)
+    [Match { index: key & 0xffff_ffff, score: key >> 32 } for key in best[0..found]]
 }
