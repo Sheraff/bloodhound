@@ -1,0 +1,139 @@
+/// The index: every distinct word once, and records as sequences of word numbers.
+namespace bloodhound
+
+/// What `search` reads. All of it is plain data, so it can be saved and moved between threads.
+@derive(Copy)
+struct Index {
+    /// The words, without anything between them.
+    text: [u8]
+    /// Their sizes in bytes.
+    sizes: [u8]
+    /// Which characters they have, by `letter_bit`.
+    letters: [u32]
+    /// For each record: for each value that has words `FIELD + n` and the words, and then `END`.
+    ///
+    /// Words from `WIDE` on take two entries: what is above the low 15 bits is added to `WIDE`. The second entry has those
+    /// bits, so it never looks like an `END`.
+    records: [u16]
+}
+
+const WIDE: u32 = 0xf000
+const FIELD: u16 = 0xff00
+const END: u16 = 0xffff
+const MAX_FIELDS: u64 = 255
+
+/// Set for words that are not only ASCII.
+const FOREIGN: u32 = 0x8000_0000
+
+/// A character's bit in a set. Others may have the same one, so sets can only tell what is missing.
+@inline
+@overflow(wrap)
+fn letter_bit(c: u32) -> u32 {
+    if c >= 97 && c < 123 { 1 << (c - 97) }
+    else if c < 128 { 1 << (26 + c % 5) }
+    else { 1 << (c % 31) | FOREIGN }
+}
+
+@overflow(wrap)
+fn letters_of(word: [u8]) -> u32 {
+    let set = 0u32
+    let at = 0u64
+    while at < word.len() {
+        let (c, size) = decode(word, at)
+        set = set | letter_bit(c)
+        at = at + size
+    }
+    set
+}
+
+/// The sizes of the parts of an index.
+@derive(Copy, Eq)
+struct Built { words: u64, text: u64, records: u64, count: u64 }
+
+/// Reads records whose values end in `VALUE_END`, `FIELD_END` or `RECORD_END`, and writes the parts of an index.
+///
+/// `table` and `starts` are only needed in the meantime. `table` has to be zeroed, and its size a power of two. If any of
+/// the slices is too small there is no result, and the caller has to start again with larger ones.
+@overflow(wrap)
+fn build(
+    src: [u8], mut text: [u8], mut sizes: [u8], mut letters: [u32], mut records: [u16], mut table: [u32], mut starts: [u32],
+) -> Option<Built> {
+    let words = Words {}
+    let done = Built { words: 0, text: 0, records: 0, count: 0 }
+    let slots = (table.len() - 1).to_u32()
+    // The table finds nothing quickly when it is full.
+    let most = std.num.min(table.len() / 4 * 3, std.num.min(sizes.len(), std.num.min(letters.len(), starts.len())))
+    let field = 0u64
+    let named = false
+    loop {
+        // A word can take two entries, and be the first of its value.
+        if done.records + 3 > records.len() { return .None }
+        match words.next(src) {
+            .Word => {
+                let word = words.view_of()
+                let slot = hash(word) & slots
+                let id = loop {
+                    let known = table[slot.to_u64()]
+                    if known == 0 { break done.words }
+                    let i = (known - 1).to_u64()
+                    let from = starts[i].to_u64()
+                    if sizes[i].to_u64() == word.len() && same(text[from..from + word.len()], word) { break i }
+                    slot = (slot + 1) & slots
+                }
+                if id == done.words {
+                    if id >= most || done.text + word.len() > text.len() { return .None }
+                    table[slot.to_u64()] = (id + 1).to_u32()
+                    starts[id] = done.text.to_u32()
+                    sizes[id] = word.len().to_u8()
+                    letters[id] = letters_of(word)
+                    for b in word {
+                        text[done.text] = b
+                        done.text = done.text + 1
+                    }
+                    done.words = id + 1
+                }
+                if !named {
+                    named = true
+                    records[done.records] = FIELD + std.num.min(field, MAX_FIELDS - 1).to_u16()
+                    done.records = done.records + 1
+                }
+                if id < WIDE.to_u64() {
+                    records[done.records] = id.to_u16()
+                    done.records = done.records + 1
+                } else {
+                    let rest = id.to_u32() - WIDE
+                    records[done.records] = (WIDE + (rest >> 15)).to_u16()
+                    records[done.records + 1] = (rest & 0x7fff).to_u16()
+                    done.records = done.records + 2
+                }
+            },
+            .ValueEnd => { named = false },
+            .FieldEnd => { named = false; field = field + 1 },
+            .RecordEnd => {
+                named = false
+                field = 0
+                records[done.records] = END
+                done.records = done.records + 1
+                done.count = done.count + 1
+            },
+            .End => { return .Some(done) },
+        }
+    }
+}
+
+@inline
+@overflow(wrap)
+priv fn hash(word: [u8]) -> u32 {
+    let h = 0x811c9dc5u32
+    for b in word { h = (h ^ b.to_u32()) * 0x01000193 }
+    h ^ (h >> 15)
+}
+
+/// For slices of the same size.
+@inline
+priv fn same(a: [u8], b: [u8]) -> bool {
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}

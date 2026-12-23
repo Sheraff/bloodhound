@@ -1,0 +1,251 @@
+/// Finds the best records.
+namespace bloodhound
+
+/// The score if all words of the query are in one value, in order, and nothing else is.
+const PERFECT: u32 = 38224
+
+/// Bytes to remember a word of the query: its size and text.
+const MEMORY: u64 = 128
+
+/// Puts the best records for `query` in `best`, and returns how many there are. The high half of each has its score, the low
+/// one its number.
+///
+/// `grades` needs an entry for each word of the index and each word of the query; words of the query that have no room are
+/// ignored. `memory` (`MAX_TOKENS * MEMORY`) and `joins` (`MAX_TOKENS * MAX_JOINS * JOIN`) go with it. If all three are left
+/// alone between queries, only words that changed are compared with the index again. `any` is for the words of the index.
+/// `weights` is how much each field counts, out of 255. No score is above `PERFECT`.
+@overflow(wrap)
+fn search(
+    index: Index, weights: [u8], query: [u8], mut memory: [u8], mut joins: [u64], mut grades: [u16], mut any: [u16],
+    mut best: [u64],
+) -> u64 {
+    let count = index.sizes.len()
+    if count == 0 || best.len() == 0 { return 0 }
+    let room = std.num.min(grades.len() / count, MAX_TOKENS)
+    let tokens = 0u64
+    let words = Words {}
+    let worth = [0u32; 16]
+    loop {
+        if tokens == room { break }
+        match words.next(query) {
+            .Word => {},
+            .End => { break },
+            _ => { continue },
+        }
+        if words.len == 1 && words.word[0] == AND {
+            words.word[0] = 'a'
+            words.word[1] = 'n'
+            words.word[2] = 'd'
+            words.len = 3
+        }
+        let token = words.view_of()
+        let slot = tokens * MEMORY
+        let known = memory[slot].to_u64() == token.len()
+        for i in 0..token.len() {
+            if memory[slot + 1 + i] != token[i] { known = false }
+            memory[slot + 1 + i] = token[i]
+        }
+        memory[slot] = token.len().to_u8()
+        if !known {
+            let from = tokens * MAX_JOINS * JOIN
+            scan(index, token, mut grades[tokens * count..(tokens + 1) * count], mut joins[from..from + MAX_JOINS * JOIN])
+        }
+        let letters = 0u32
+        for b in token { if b & 0xc0 != 0x80 { letters = letters + 1 } }
+        worth[tokens] = std.num.min(letters, 12) + 1
+        tokens = tokens + 1
+    }
+    if tokens == 0 { return 0 }
+
+    for i in 0..count { any[i] = if grades[i] != 0 { 1 } else { 0 } }
+    for t in 1..tokens {
+        let of = grades[t * count..(t + 1) * count]
+        for i in 0..count { if of[i] != 0 { any[i] = any[i] | 1 << t.to_u16() } }
+    }
+    // Whether an entry of `records` can be a word that matters. Large numbers take two entries; this tells for the first.
+    let matters = [0u8; 65536]
+    for i in 0..count {
+        if any[i] == 0 { continue }
+        let wide = WIDE.to_u64()
+        matters[if i < wide { i } else { wide + ((i - wide) >> 15) }] = 1
+    }
+    rank(index.records, count, tokens, worth, weights, joins, grades, any, matters, mut best)
+}
+
+@overflow(wrap)
+priv fn rank(
+    records: [u16], count: u64, tokens: u64, worth: [u32; 16], weights: [u8], joins: [u64], grades: [u16], any: [u16],
+    matters: [u8; 65536], mut best: [u64],
+) -> u64 {
+    let kept = 0u64
+    let total = 0u32
+    for t in 0..tokens { total = total + worth[t] }
+    // The best grade of each word of the query, in this value and in this record.
+    let value = [0u32; 16]
+    let record = [0u32; 16]
+    let in_value = 0u32
+    let in_record = 0u32
+    // How far a word of the query got that is several in the value (a bit for each place), and at which word.
+    let reached = [0u64; 16]
+    let reached_at = [0u32; 16]
+    let field = 0u64
+    // Counts words, and one more between values, so that words are next to each other if their numbers are.
+    let clock = 1u32
+    let before = 1u32
+    let length = 0u32
+    let quality = 0u32
+    let pairs = 0u32
+    let first = 0u32
+    let previous = 0u32
+    let previous_at = 0u32
+    let number = 0u32
+    let at = 0u64
+    let ends = std.simd.u16x16.splat(END)
+    let fresh = true
+    while at < records.len() {
+        if fresh {
+            // Most records have none of the words, so go over 16 entries at a time until something matters.
+            fresh = false
+            let from = at
+            while from + 16 <= records.len() {
+                let some = 0u8
+                for i in 0..16 { some = some | matters[records[from + i].to_u64()] }
+                if some != 0 { break }
+                let found = (std.simd.u16x16.load_slice(records, from) == ends).bitmask()
+                if found != 0 {
+                    number = number + found.popcount()
+                    at = from + 32 - found.leading_zeros().to_u64()
+                }
+                from = from + 16
+            }
+            if at == records.len() { break }
+        }
+        let entry = records[at].to_u32()
+        at = at + 1
+        if entry < FIELD.to_u32() {
+            let id = entry.to_u64()
+            if entry >= WIDE {
+                id = ((entry - WIDE) << 15 | records[at].to_u32()).to_u64() + WIDE.to_u64()
+                at = at + 1
+            }
+            clock = clock + 1
+            let left = any[id].to_u32()
+            if left == 0 { continue }
+            let hits = 0u32
+            let top = 0u32
+            while left != 0 {
+                let t = left.trailing_zeros().to_u64() & 15
+                left = left & (left - 1)
+                let both = grades[t * count + id].to_u32()
+                let grade = both & 0xff
+                if both > 0xff {
+                    let j = (t * MAX_JOINS + (both >> 8).to_u64()) * JOIN
+                    let from = if reached_at[t] + 1 == clock { reached[t] | 1 } else { 1 }
+                    reached[t] = (from & joins[j]) << joins[j + 2]
+                    reached_at[t] = clock
+                    let size = joins[t * MAX_JOINS * JOIN]
+                    if reached[t] >> size & 1 != 0 { grade = std.num.max(grade, JOINED) }
+                    else if from & joins[j + 1] != 0 { grade = std.num.max(grade, JOINED_START) }
+                }
+                if grade == 0 { continue }
+                hits = hits | 1 << t.to_u32()
+                top = std.num.max(top, grade)
+                value[t] = std.num.max(value[t], grade)
+            }
+            if hits == 0 { continue }
+            in_value = in_value | hits
+            quality = quality + top
+            if clock == before + 1 { first = hits }
+            if previous_at + 1 == clock { pairs = pairs | hits & previous << 1 }
+            previous = hits
+            previous_at = clock
+            continue
+        }
+        if in_value != 0 {
+            // Up to 1/8 more if the query explains all of this value, and a bit for the right order and the start.
+            let more = 512 + quality * 64 / ((clock - before) * EXACT) + std.num.min(pairs.popcount(), 3) * 10 + (first & 1) * 8
+            let weight = if field < weights.len() { weights[field].to_u32() } else { 255 }
+            let left = in_value
+            while left != 0 {
+                let t = left.trailing_zeros().to_u64() & 15
+                left = left & (left - 1)
+                record[t] = std.num.max(record[t], value[t] * weight * more >> 10)
+                value[t] = 0
+            }
+            in_record = in_record | in_value
+            in_value = 0
+            quality = 0
+            pairs = 0
+            first = 0
+        }
+        length = length + clock - before
+        clock = clock + 1
+        before = clock
+        if entry != END.to_u32() {
+            field = (entry & 0xff).to_u64()
+            continue
+        }
+        if in_record != 0 {
+            let score = 0u32
+            for t in 0..tokens {
+                score = score + record[t] * worth[t]
+                record[t] = 0
+            }
+            score = score / total
+            in_record = 0
+            // Of those with the same score the shortest, and then the first, are better.
+            let key = score.to_u64() << 37 | (31 - std.num.min(length, 31)).to_u64() << 32 | (0xffff_ffff - number).to_u64()
+            kept = keep(mut best, kept, key)
+        }
+        length = 0
+        number = number + 1
+        fresh = true
+    }
+    sort(mut best[0..kept])
+    for i in 0..kept { best[i] = (best[i] >> 37) << 32 | 0xffff_ffff - (best[i] & 0xffff_ffff) }
+    kept
+}
+
+/// Adds `key` to a heap with the worst at the top, which goes if there are too many.
+@inline
+@overflow(wrap)
+priv fn keep(mut heap: [u64], size: u64, key: u64) -> u64 {
+    if size == heap.len() {
+        if key > heap[0] { sink(mut heap, key) }
+        return size
+    }
+    let i = size
+    while i > 0 && heap[(i - 1) / 2] > key {
+        heap[i] = heap[(i - 1) / 2]
+        i = (i - 1) / 2
+    }
+    heap[i] = key
+    size + 1
+}
+
+/// Replaces the top of a heap.
+@overflow(wrap)
+priv fn sink(mut heap: [u64], key: u64) {
+    let i = 0u64
+    loop {
+        let child = i * 2 + 1
+        if child >= heap.len() { break }
+        if child + 1 < heap.len() && heap[child + 1] < heap[child] { child = child + 1 }
+        if heap[child] >= key { break }
+        heap[i] = heap[child]
+        i = child
+    }
+    heap[i] = key
+}
+
+/// Turns a heap into a list from best to worst.
+@overflow(wrap)
+priv fn sort(mut heap: [u64]) {
+    let size = heap.len()
+    while size > 1 {
+        size = size - 1
+        let key = heap[size]
+        heap[size] = heap[0]
+        sink(mut heap[0..size], key)
+    }
+}

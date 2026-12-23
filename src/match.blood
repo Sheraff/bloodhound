@@ -1,0 +1,263 @@
+/// How well a word of the query matches each word of the index.
+namespace bloodhound
+
+/// The words of a query that count.
+const MAX_TOKENS: u64 = 16
+/// The characters of a word that count: one for each bit.
+const MAX_LETTERS: u64 = 64
+
+/// A word of the query, ready to be compared with many others.
+struct Pattern {
+    /// Which positions have a character: those of ASCII directly, others by searching `others`.
+    ascii: [u64; 128] = [0u64; 128]
+    others: [u32; 64] = [0u32; 64]
+    places: [u64; 64] = [0u64; 64]
+    foreign: u64 = 0
+    /// Characters.
+    len: u64 = 0
+    letters: u32 = 0
+}
+
+@overflow(wrap)
+fn Pattern.new(word: [u8]) -> Pattern {
+    let p = Pattern {}
+    let at = 0u64
+    while at < word.len() && p.len < MAX_LETTERS {
+        let (c, size) = decode(word, at)
+        let bit = 1u64 << p.len
+        if c < 128 {
+            p.ascii[c.to_u64()] = p.ascii[c.to_u64()] | bit
+        } else {
+            let i = 0u64
+            while i < p.foreign && p.others[i] != c { i = i + 1 }
+            if i == p.foreign { p.foreign = p.foreign + 1 }
+            p.others[i] = c
+            p.places[i] = p.places[i] | bit
+        }
+        p.letters = p.letters | letter_bit(c)
+        p.len = p.len + 1
+        at = at + size
+    }
+    p
+}
+
+/// The positions of the character at `at`, and its size.
+@inline
+@overflow(wrap)
+priv fn Pattern.places_of(p: Pattern, word: [u8], at: u64) -> (u64, u64) {
+    let b = word[at]
+    if b < 128 { return (p.ascii[b.to_u64()], 1) }
+    let (c, size) = decode(word, at)
+    for i in 0..p.foreign {
+        if p.others[i & 63] == c { return (p.places[i & 63], size) }
+    }
+    (0, size)
+}
+
+/// What there is to know about a pattern and a word, from reading the word once.
+@derive(Copy, Eq)
+struct Compared {
+    /// Edits to turn one into the other: characters inserted, removed, replaced, or swapped with the next one.
+    distance: u64
+    /// Edits to turn the pattern into the start of the word, and how many characters come after that.
+    start: u64
+    after: u64
+    /// Whether the pattern is anywhere in the word.
+    inside: bool
+    /// Characters in the word.
+    len: u64
+}
+
+/// All rows of the edit distance matrix are computed at once, as the bits of a few numbers that say where it goes up and
+/// down. This is Hyyrö's version of Myers' algorithm, "A Bit-Vector Algorithm for Computing Levenshtein and Damerau Edit
+/// Distances" (2003). For the pattern anywhere in the word it is Baeza-Yates and Gonnet's Shift-And.
+@overflow(wrap)
+fn Pattern.compare(p: Pattern, word: [u8]) -> Compared {
+    let last = p.len - 1
+    let up = 0xffff_ffff_ffff_ffffu64
+    let down = 0u64
+    let diagonal = 0u64
+    let before = 0u64
+    let found = 0u64
+    let inside = 0u64
+    let distance = p.len
+    let start = p.len
+    let start_at = 0u64
+    let len = 0u64
+    let at = 0u64
+    while at < word.len() {
+        let (here, size) = p.places_of(word, at)
+        at = at + size
+        len = len + 1
+        found = (found << 1 | 1) & here
+        inside = inside | found
+        let swapped = ((~diagonal & here) << 1) & before
+        diagonal = (((here & up) + up) ^ up) | here | down | swapped
+        let right_up = down | ~(diagonal | up)
+        let right_down = diagonal & up
+        distance = distance + (right_up >> last & 1) - (right_down >> last & 1)
+        if distance < start { start = distance; start_at = len }
+        right_up = right_up << 1 | 1
+        up = right_down << 1 | ~(diagonal | right_up)
+        down = right_up & diagonal
+        before = here
+    }
+    Compared { distance, start, after: len - start_at, inside: inside >> last & 1 == 1, len }
+}
+
+/// The longest text that is both in the pattern and the word: how many characters, and where it starts in the word.
+///
+/// From each place in the word, this follows all the places in the pattern at once that go on in the same way.
+@overflow(wrap)
+fn Pattern.shared(p: Pattern, word: [u8]) -> (u64, u64) {
+    let best = 0u64
+    let best_at = 0u64
+    let from = 0u64
+    while from + best < word.len() {
+        let (alive, size) = p.places_of(word, from)
+        let next = from + size
+        let at = next
+        let len = 0u64
+        while alive != 0 {
+            len = len + 1
+            if at == word.len() { break }
+            let (here, more) = p.places_of(word, at)
+            alive = alive << 1 & here
+            at = at + more
+        }
+        if len > best { best = len; best_at = from }
+        from = next
+    }
+    (best, best_at)
+}
+
+/// Grades go from 0 to `EXACT`.
+const EXACT: u32 = 250
+priv const START: u32 = 226
+priv const INSIDE: u32 = 150
+/// For a word of the query that is several in the record, as in `acdc` for `AC/DC`, or has the start of the last.
+const JOINED: u32 = 240
+const JOINED_START: u32 = 222
+
+/// The edits that are accepted.
+@inline
+fn tolerance(len: u64) -> u64 {
+    if len < 3 { 0 } else if len < 6 { 1 } else if len < 9 { 2 } else { 3 }
+}
+
+@inline
+@overflow(wrap)
+priv fn grade(p: Pattern, word: [u8], allowed: u64) -> u32 {
+    let c = p.compare(word)
+    if c.distance == 0 { return EXACT }
+    let after = std.num.min(c.after, 10).to_u32()
+    if c.start == 0 { return START - after * 4 }
+    let best = 0u32
+    if c.inside && p.len > 1 {
+        best = INSIDE - std.num.min(c.len - p.len, 12).to_u32() * 4 - (if p.len == 2 { 40u32 } else { 0 })
+    }
+    let len = p.len.to_u32()
+    if c.distance <= allowed {
+        best = std.num.max(best, 230 - c.distance.to_u32() * 330 / len)
+    }
+    if c.start <= allowed {
+        let lost = c.start.to_u32() * 360 / len + after * 4 + 8
+        if lost < 230 { best = std.num.max(best, 230 - lost) }
+    }
+    best
+}
+
+/// Where a word of the index fits in a word of the query, to find `linkinpark` in `Linkin Park`.
+const JOIN: u64 = 3
+const MAX_JOINS: u64 = 64
+
+/// How many characters two texts have in common at their starts.
+@inline
+priv fn common(a: [u8], b: [u8]) -> u64 {
+    let most = std.num.min(a.len(), b.len())
+    let n = 0u64
+    while n < most && a[n] == b[n] { n = n + 1 }
+    n
+}
+
+/// Grades every word of the index for one word of the query.
+///
+/// A grade is in the low byte of `grades`. If the word can be a part of `token`, the high byte is the number of an entry
+/// in `joins`: the places in `token` where the whole word is, those from which on its start is all the rest, and its size.
+/// The first entry has the size of `token` instead.
+@overflow(wrap)
+fn scan(index: Index, token: [u8], mut grades: [u16], mut joins: [u64]) {
+    let p = Pattern.new(token)
+    let allowed = tolerance(p.len)
+    let count = index.sizes.len()
+    let used = 1u64
+    joins[0] = token.len()
+    let joinable = token.len() > 2 && token.len() < 64
+    // The places of each byte in the token.
+    let places = [0u64; 256]
+    if joinable {
+        for from in 0..token.len() { places[token[from].to_u64()] = places[token[from].to_u64()] | 1 << from }
+    }
+    let and = token == b"and"
+    let at = 0u64
+    let top = 0u32
+    for i in 0..count {
+        let size = index.sizes[i].to_u64()
+        let letters = index.letters[i]
+        let word = index.text[at..at + size]
+        at = at + size
+        let result = 0u32
+        if (p.letters & ~letters & ~FOREIGN).popcount().to_u64() <= allowed {
+            result = grade(p, word, allowed)
+            top = std.num.max(top, result)
+        }
+        let left = places[word[0].to_u64()]
+        let ampersand = size == 1 && word[0] == AND
+        if ampersand && and { result = EXACT }
+        if left != 0 || ampersand && joinable {
+            // `polopan` can go on after the `&` of `Polo & Pan`.
+            let whole = if ampersand { 0xffff_ffff_ffff_ffffu64 } else { 0 }
+            let rest = 0u64
+            while left != 0 {
+                let from = left.trailing_zeros()
+                left = left & (left - 1)
+                let n = common(token[from..], word)
+                if n == size && size < token.len() { whole = whole | 1 << from }
+                else if from > 0 && n > 1 && from + n == token.len() { rest = rest | 1 << from }
+            }
+            if whole | rest != 0 {
+                let part = if whole == 0 || ampersand { 0 } else { size }
+                let j = 1u64
+                while j < used && (joins[j * JOIN] != whole || joins[j * JOIN + 1] != rest || joins[j * JOIN + 2] != part) { j = j + 1 }
+                if j == used && used < MAX_JOINS {
+                    joins[j * JOIN] = whole
+                    joins[j * JOIN + 1] = rest
+                    joins[j * JOIN + 2] = part
+                    used = used + 1
+                }
+                if j < used { result = result | j.to_u32() << 8 }
+            }
+        }
+        grades[i] = result.to_u16()
+    }
+    if top < SHARED && p.len > 3 { scan_shared(index, p, mut grades) }
+}
+
+/// The most that sharing some text is worth.
+priv const SHARED: u32 = 130
+
+/// When nothing is really like a word of the query, looks for words that at least have a part of it.
+@overflow(wrap)
+priv fn scan_shared(index: Index, p: Pattern, mut grades: [u16]) {
+    let at = 0u64
+    let least = std.num.max(p.len / 2, 3)
+    for i in 0..index.sizes.len() {
+        let size = index.sizes[i].to_u64()
+        let (len, _) = if size < least { (0u64, 0u64) } else { p.shared(index.text[at..at + size]) }
+        at = at + size
+        if len < least { continue }
+        let result = (SHARED.to_u64() * len / p.len - std.num.min(size - len, 10)).to_u32()
+        let old = grades[i].to_u32()
+        if result > old & 0xff { grades[i] = (old & 0xff00 | result).to_u16() }
+    }
+}

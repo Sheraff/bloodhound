@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD: 0.0.20
+  CHECKSUM: 84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Install Clang and wasm-ld
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang lld
+
+      - name: Install Blood
+        run: |
+          archive=blood-$BLOOD-linux-x86_64.tar.gz
+          cd "$RUNNER_TEMP"
+          curl -sSfLO --retry 3 "https://github.com/anomalyco/blood/releases/download/v$BLOOD/$archive"
+          echo "$CHECKSUM  $archive" | sha256sum -c
+          mkdir -p ~/.blood/toolchains/v$BLOOD
+          tar -xzf "$archive" -C ~/.blood/toolchains/v$BLOOD
+          echo "$HOME/.blood/toolchains/v$BLOOD" >> "$GITHUB_PATH"
+
+      - run: npx --yes pnpm@12.11.2 install --frozen-lockfile
+      - run: npm run build
+      - run: npm run check
+      - run: npm test
+      - run: blood build -o bloodhound

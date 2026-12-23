@@ -1,0 +1,59 @@
+/// What JavaScript does with String.normalize, for the native build: only for the letters of Latin, Greek and Cyrillic.
+namespace bloodhound
+
+/// Which letter of ASCII the characters from U+00C0 on are a variant of, if any.
+priv const LATIN: [u8; 400] = b"aaaaaa.ceeeeiiii.nooooo..uuuuy..aaaaaa.ceeeeiiii.nooooo..uuuuy.yaaaaaaccccccccdd..eeeeeeeeeegggggggghh..iiiiiiiii...jjkk.llllllll..nnnnnnn..oooooo..rrrrrrsssssssstttt..uuuuuuuuuuuuwwyyyzzzzzzs................................oo.............uu............................aaiioouuuuuuuuuu.aaaa....ggkkoooo..j...gg..nnaa....aaaaeeeeiiiioooorrrruuuusstt..hh......aaeeooooooooyy............................"
+/// The same from U+1E00 on.
+priv const LATIN_MORE: [u8; 256] = b"aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiiikkkkkkllllllllmmmmmmnnnnnnnnoooooooopppprrrrrrrrssssssssssttttttttuuuuuuuuuuvvvvwwwwwwwwwwxxxxyyzzzzzzhtwyas....aaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyy......"
+
+/// Adds text without diacritics and in lower case.
+fn fold(text: [u8], mut out: Vec<u8>) {
+    let at = 0u64
+    while at < text.len() {
+        if text[at] < 0x80 {
+            out.push(text[at])
+            at = at + 1
+            continue
+        }
+        let (c, size) = decode(text, at)
+        at = at + size
+        let plain = if c >= 0xc0 && c < 0x250 { LATIN[(c - 0xc0).to_u64()] }
+            else if c >= 0x1e00 && c < 0x1f00 { LATIN_MORE[(c - 0x1e00).to_u64()] }
+            else { '.' }
+        if plain != '.' { out.push(plain) } else { push_character(mut out, without_accent(std.text.lower_char(std.text.Char(c)))) }
+    }
+}
+
+priv fn without_accent(c: u32) -> u32 {
+    match c {
+        0x3ac => 0x3b1,
+        0x3ad => 0x3b5,
+        0x3ae => 0x3b7,
+        0x390 | 0x3af | 0x3ca => 0x3b9,
+        0x3cc => 0x3bf,
+        0x3b0 | 0x3cb | 0x3cd => 0x3c5,
+        0x3ce => 0x3c9,
+        0x439 => 0x438,
+        0x450 | 0x451 => 0x435,
+        0x457 => 0x456,
+        _ => c,
+    }
+}
+
+priv fn push_character(mut out: Vec<u8>, c: u32) {
+    if c < 0x80 {
+        out.push(c.to_u8())
+    } else if c < 0x800 {
+        out.push((0xc0 | c >> 6).to_u8())
+        out.push((0x80 | c & 0x3f).to_u8())
+    } else if c < 0x10000 {
+        out.push((0xe0 | c >> 12).to_u8())
+        out.push((0x80 | c >> 6 & 0x3f).to_u8())
+        out.push((0x80 | c & 0x3f).to_u8())
+    } else {
+        out.push((0xf0 | c >> 18).to_u8())
+        out.push((0x80 | c >> 12 & 0x3f).to_u8())
+        out.push((0x80 | c >> 6 & 0x3f).to_u8())
+        out.push((0x80 | c & 0x3f).to_u8())
+    }
+}

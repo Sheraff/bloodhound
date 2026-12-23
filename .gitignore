@@ -1,0 +1,9 @@
+.blood/
+.toolchain/
+node_modules/
+dist/
+bench/data/
+/bloodhound
+/js/engine.ts
+*.o
+*.wasm

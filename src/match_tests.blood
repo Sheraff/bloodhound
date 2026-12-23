@@ -1,0 +1,140 @@
+/// The comparisons, against the test suites of the code they replace and against slow versions that are easy to trust.
+namespace bloodhound
+
+fn distance(a: str, b: str) -> u64 {
+    if a.is_empty() { return characters(b).len() }
+    Pattern.new(a).compare(b).distance
+}
+
+fn longest(a: str, b: str) -> str {
+    let (len, from) = Pattern.new(a).shared(b)
+    let bytes: [u8] = b
+    let to = from
+    for _ in 0..len {
+        let (_, size) = decode(bytes, to)
+        to = to + size
+    }
+    b[from..to].clone()
+}
+
+fn characters(s: [u8]) -> Vec<u32> {
+    let all: Vec<u32> = []
+    let at = 0u64
+    while at < s.len() {
+        let (c, size) = decode(s, at)
+        all.push(c)
+        at = at + size
+    }
+    all
+}
+
+/// The matrix of distances between the starts of two texts, where a pair is only swapped if nothing else happens to it.
+fn matrix(a: [u32], b: [u32]) -> Vec<Vec<u64>> {
+    let rows: Vec<Vec<u64>> = []
+    for i in 0..a.len() + 1 {
+        let row: Vec<u64> = []
+        for j in 0..b.len() + 1 {
+            if i == 0 || j == 0 { row.push(i + j); continue }
+            let best = rows[i - 1][j - 1] + (if a[i - 1] == b[j - 1] { 0u64 } else { 1 })
+            best = std.num.min(best, std.num.min(rows[i - 1][j], row[j - 1]) + 1)
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] { best = std.num.min(best, rows[i - 2][j - 2] + 1) }
+            row.push(best)
+        }
+        rows.push(row)
+    }
+    rows
+}
+
+fn reference(a: [u8], b: [u8]) -> Compared {
+    let (x, y) = (characters(a), characters(b))
+    let rows = matrix(x, y)
+    let last = rows[x.len()].view_of()
+    let start = 0u64
+    for j in 0..y.len() + 1 { if last[j] < last[start] { start = j } }
+    let inside = false
+    for from in 0..y.len() + 1 {
+        if from + x.len() > y.len() { break }
+        let same = true
+        for i in 0..x.len() { if x[i] != y[from + i] { same = false } }
+        if same { inside = true }
+    }
+    Compared { distance: last[y.len()], start: last[start], after: y.len() - start, inside, len: y.len() }
+}
+
+fn reference_shared(a: [u8], b: [u8]) -> u64 {
+    let (x, y) = (characters(a), characters(b))
+    let best = 0u64
+    for i in 0..x.len() {
+        for j in 0..y.len() {
+            let n = 0u64
+            while i + n < x.len() && j + n < y.len() && x[i + n] == y[j + n] { n = n + 1 }
+            best = std.num.max(best, n)
+        }
+    }
+    best
+}
+
+// https://github.com/microsoft/damlev/blob/master/test.ts
+test "distances of damlev" {
+    assert distance("", "") == 0
+    assert distance("abc", "") == 3
+    assert distance("bc", "abc") == 1
+    assert distance("fuor", "four") == 1
+    assert distance("abcd", "acb") == 2
+    assert distance("cape sand recycling ", "edith ann graham") == 17
+    assert distance("jellyifhs", "jellyfish") == 2
+    assert distance("ifhs", "fish") == 2
+    assert distance("Hello, world!", "Hello,國 world!") == 1
+}
+
+// https://github.com/trekhleb/javascript-algorithms/tree/master/src/algorithms/string/longest-common-substring/__test__
+test "longest common substrings of javascript-algorithms" {
+    assert longest("", "") == ""
+    assert longest("ABC", "") == ""
+    assert longest("", "ABC") == ""
+    assert longest("ABABC", "BABCA") == "BABC"
+    assert longest("BABCA", "ABCBA") == "ABC"
+    assert longest("sea", "eat") == "ea"
+    assert longest("algorithms", "rithm") == "rithm"
+    assert longest(
+        "Algorithms and data structures implemented in JavaScript",
+        "Here you may find Algorithms and data structures that are implemented in JavaScript",
+    ) == "Algorithms and data structures "
+}
+
+test "longest common substrings outside of ASCII" {
+    assert longest("𐌵𐌵**ABC", "𐌵𐌵--ABC") == "ABC"
+    assert longest("𐌵𐌵**A", "𐌵𐌵--A") == "𐌵𐌵"
+    assert longest("A买B时", "买B时GD") == "买B时"
+    assert longest("After test买时 case", "another_test买时") == "test买时"
+}
+
+test "a pattern is found where a word starts" {
+    let c = Pattern.new("radi").compare("radiohead")
+    assert c.start == 0 && c.after == 5 && c.distance == 5 && c.inside
+    let c = Pattern.new("raido").compare("radiohead")
+    assert c.start == 1 && c.after == 4 && !c.inside
+    assert Pattern.new("head").compare("radiohead").inside
+}
+
+/// Text that is likely to have something in common with other such text.
+fn sample(mut r: std.rand.Rng, most: u64) -> str {
+    let alphabet = ["a", "b", "c", "é", "買", "𐌵"]
+    let s = ""
+    for _ in 0..1 + r.below(most) { s.push(alphabet[r.below(alphabet.len())]) }
+    s
+}
+
+test "comparing gives the same as the slow way" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    for _ in 0..400 {
+        let (a, b) = (sample(mut r, 12), sample(mut r, 20))
+        assert Pattern.new(a).compare(b) == reference(a, b)
+        let (len, _) = Pattern.new(a).shared(b)
+        assert len == reference_shared(a, b)
+    }
+    for _ in 0..10 {
+        let (a, b) = (sample(mut r, 64), sample(mut r, 64))
+        assert Pattern.new(a).compare(b) == reference(a, b)
+    }
+}

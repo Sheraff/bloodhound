@@ -1,0 +1,73 @@
+/// An index that owns its memory, for native programs.
+namespace bloodhound
+
+/// A list that can be searched.
+pub struct List {
+    priv text: Vec<u8>
+    priv sizes: Vec<u8>
+    priv letters: Vec<u32>
+    priv records: Vec<u16>
+}
+
+@derive(Copy, Eq)
+pub struct Match {
+    /// The place of the item in the list.
+    pub index: u64
+    /// Out of `PERFECT`.
+    pub score: u64
+}
+
+/// The lowest score that `List.search` returns: a fifth of the best.
+priv const LEAST: u64 = 7645
+
+/// Items can have several fields, with `\u{1f}` between them.
+pub fn List.new(items: [str]) -> List {
+    let source: Vec<u8> = []
+    for item in items {
+        fold(item, mut source)
+        source.push(RECORD_END)
+    }
+    let slots = 4096u64
+    while slots < source.len() / 32 { slots = slots * 2 }
+    loop {
+        let words = slots / 4 * 3
+        let text = std.Vec.filled<u8>(words * 10, 0)
+        let sizes = std.Vec.filled<u8>(words, 0)
+        let letters = std.Vec.filled<u32>(words, 0)
+        let records = std.Vec.filled<u16>(source.len() / 2 + items.len() * 2 + words, 0)
+        let table = std.Vec.filled<u32>(slots, 0)
+        let starts = std.Vec.filled<u32>(words, 0)
+        if build(source, mut text, mut sizes, mut letters, mut records, mut table, mut starts) is .Some(b) {
+            break List {
+                text: text[0..b.text].to_vec(), sizes: sizes[0..b.words].to_vec(), letters: letters[0..b.words].to_vec()
+                records: records[0..b.records].to_vec()
+            }
+        }
+        slots = slots * 2
+        continue
+    }
+}
+
+/// The best matches, the best first.
+pub fn List.search(list: List, query: str, limit: u64) -> Vec<Match> {
+    let folded: Vec<u8> = []
+    fold(query, mut folded)
+    let count = list.sizes.len()
+    let index = Index { text: list.text, sizes: list.sizes, letters: list.letters, records: list.records }
+    let tokens = 0u64
+    let words = Words {}
+    loop {
+        match words.next(folded) {
+            .Word => { tokens = std.num.min(tokens + 1, MAX_TOKENS) },
+            .End => { break },
+            _ => {},
+        }
+    }
+    let memory = std.Vec.filled<u8>(MAX_TOKENS * MEMORY, 0)
+    let joins = std.Vec.filled<u64>(MAX_TOKENS * MAX_JOINS * JOIN, 0)
+    let grades = std.Vec.filled<u16>(tokens * count, 0)
+    let any = std.Vec.filled<u16>(count, 0)
+    let best = std.Vec.filled<u64>(limit, 0)
+    let found = bloodhound.search(index, [], folded, mut memory, mut joins, mut grades, mut any, mut best)
+    [Match { index: key & 0xffff_ffff, score: key >> 32 } for key in best[0..found] if key >> 32 >= LEAST]
+}

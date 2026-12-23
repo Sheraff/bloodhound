@@ -1,0 +1,30 @@
+{
+	"name": "@sheraff/bloodhound",
+	"version": "0.1.0",
+	"description": "Typo-tolerant search over lists, in a small WebAssembly module",
+	"license": "MIT",
+	"type": "module",
+	"private": true,
+	"sideEffects": false,
+	"files": [
+		"dist"
+	],
+	"exports": {
+		".": "./dist/index.js",
+		"./worker": "./dist/client.js"
+	},
+	"scripts": {
+		"build": "node scripts/build.mjs",
+		"check": "blood check && tsc",
+		"test": "blood test && node --test js/",
+		"quality": "node bench/quality.ts",
+		"speed": "node bench/speed.ts"
+	},
+	"devDependencies": {
+		"@leeoniya/ufuzzy": "^1.0.19",
+		"@types/node": "^26.6.12",
+		"fuse.js": "^7.5.0",
+		"minisearch": "^7.2.0",
+		"typescript": "^7.1.2"
+	}
+}

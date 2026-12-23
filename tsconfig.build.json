@@ -1,0 +1,13 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"rootDir": "js",
+		"outDir": "dist",
+		"noEmit": false,
+		"rewriteRelativeImportExtensions": true,
+		"declaration": true,
+		"types": []
+	},
+	"include": ["js"],
+	"exclude": ["js/*.test.ts"]
+}

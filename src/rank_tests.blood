@@ -1,0 +1,102 @@
+/// Building an index and searching it.
+namespace bloodhound
+
+/// The words of a text, with a space between them.
+fn words_of(text: str) -> str {
+    let words = Words {}
+    let all: Vec<u8> = []
+    loop {
+        match words.next(text) {
+            .Word => {
+                if !all.is_empty() { all.push(' ') }
+                all.push_bytes(words.view_of())
+            },
+            .End => { break },
+            _ => { all.push_bytes(" /") },
+        }
+    }
+    std.text.from_utf8_lossy(all)
+}
+
+test "words" {
+    assert words_of("Hello, World") == "hello world"
+    assert words_of("AC/DC") == "ac dc"
+    assert words_of("don't Rock 'n' Roll’s") == "dont rock n rolls"
+    assert words_of("Simon&Garfunkel") == "simon & garfunkel"
+    assert words_of("A$$AP Ke$$ha P!nk $$100 Panic! $$uicideboy$$") == "asap kesha pink 100 panic suicideboys"
+    assert words_of("Röyksopp") == "röyksopp"
+    assert words_of("Straße Ærø þ") == "strasse aero th"
+    assert words_of("宇多田、ヒカル") == "宇多田 ヒカル"
+    assert words_of("") == ""
+    assert words_of("   ") == ""
+}
+
+test "punctuation counts when there is nothing else" {
+    assert words_of("!!!") == "!!!"
+    assert words_of("÷\u{1f}a - b\u{1f}+ -\u{1e}") == "÷ / a b / + - /"
+}
+
+test "long words are cut" {
+    let long = ""
+    for _ in 0..300 { long.push("x") }
+    let text = words_of(long)
+    assert text.len() == 302 && text.split(" ").len() == 3
+}
+
+fn ranking(items: [str], query: str) -> Vec<str> {
+    let list = List.new(items)
+    [items[m.index].clone() for m in list.search(query, 10)]
+}
+
+test "the best match is first" {
+    let songs = [
+        "High and Dry\u{1f}Radiohead\u{1f}The Bends", "Creep\u{1f}Stone Temple Pilots\u{1f}Core",
+        "Creep\u{1f}Radiohead\u{1f}Pablo Honey", "Creeping Death\u{1f}Metallica\u{1f}Ride the Lightning",
+        "Thunderstruck\u{1f}AC/DC\u{1f}The Razors Edge", "Numb\u{1f}Linkin Park\u{1f}Meteora",
+        "Canopée\u{1f}Polo & Pan\u{1f}Caravelle", "Blackbird\u{1f}The Beatles\u{1f}The Beatles",
+    ]
+    for (query, best) in [
+        ("creep radiohead", 2u64), ("radiohead creep", 2), ("radiohed crep", 2), ("creep", 2), ("crepe pilots", 1), ("acdc", 4),
+        ("linkinpark", 5), ("linkinpa", 5), ("polopan", 6), ("polo and pan", 6), ("CANOPÉE", 6), ("beetles", 7), ("black bird", 7),
+        ("thunderstorm", 4), ("the bends", 0),
+    ] {
+        assert ranking(songs, query)[0] == songs[best]
+    }
+}
+
+test "nothing is found for nothing, and for nonsense" {
+    assert ranking(["one", "two"], "").is_empty()
+    assert ranking(["one", "two"], "  ").is_empty()
+    assert ranking(["one", "two"], "zzz").is_empty()
+    assert ranking([], "one").is_empty()
+}
+
+test "the same search twice, and after others, gives the same" {
+    let items = ["alpha beta", "beta gamma", "gamma delta", "delta alpha"]
+    let list = List.new(items)
+    let first = list.search("alpha gamma", 4)
+    list.search("beta", 4)
+    list.search("gamma alpha beta delta alpha", 4)
+    assert list.search("alpha gamma", 4) == first
+}
+
+test "every record is counted, whatever is around it" (seed: u64) {
+    // Unique words, so many that they take two entries, in records of all sizes.
+    let r = std.rand.seeded(seed)
+    let items: Vec<str> = []
+    let word = 0u64
+    while word < 70000 {
+        let item = ""
+        for _ in 0..r.below(24) {
+            item.push("w${word} ")
+            word = word + 1
+        }
+        item.push("item${items.len()}")
+        items.push(item)
+    }
+    let list = List.new(items)
+    for _ in 0..20 {
+        let wanted = r.below(items.len())
+        assert list.search("item${wanted}", 1)[0].index == wanted
+    }
+}

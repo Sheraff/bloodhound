@@ -1,0 +1,117 @@
+# Bloodhound
+
+Search for lists of short texts, such as the tracks, artists and albums of a music library. It forgives typos, missing accents,
+missing spaces, and words in any order. The engine is written in [Blood](https://blood-lang.org) and is 8 kB of WebAssembly
+(compressed); with the JavaScript around it, it is 13 kB.
+
+```ts
+import { createMatcher } from "@sheraff/bloodhound"
+
+const matcher = await createMatcher(tracks, { keys: ["name", "artists.name", "album.name"] })
+const found = matcher.search("radiohed crep").map(match => tracks[match.index])
+// Creep, Radiohead, Pablo Honey
+```
+
+In a worker, which all lists share:
+
+```ts
+import { createWorkerMatcher } from "@sheraff/bloodhound/worker"
+
+const matcher = createWorkerMatcher(tracks, { keys: ["name", "artists.name", "album.name"] })
+input.addEventListener("input", async () => {
+	const matches = await matcher.search(input.value)
+	if (matches) show(matches.map(match => tracks[match.index])) // undefined if there is a newer search
+})
+// matcher.close() frees the memory
+```
+
+| Option | |
+|---|---|
+| `keys` | Paths, which can go through arrays, or functions that return text. `{ key, weight }` makes a field count less, with a weight from 0 to 1. Not needed for a list of strings |
+| `limit` | The most results, 12 by default |
+| `threshold` | The lowest score of a result, from 0 to 1. 0.2 by default |
+
+A list cannot be changed, only made again. Browsers need WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4.
+
+## Results
+
+How often the right item comes first, and how often it is in the first 12, for queries made from the names of popular items:
+whole, half typed, with typos, misheard, without spaces, with words missing or swapped (`bench/queries.ts`). These are 1,040
+queries in lists of 10,000 items, in %. They were not used for tuning.
+
+| | Tracks | Albums | Artists |
+|---|---|---|---|
+| **Bloodhound** | **95** / 99.6 | **80** / 96.8 | **90** / 99.6 |
+| Before (longest common substring, then edit distance) | 72.1 / 90.6 | 57.1 / 81.8 | 82.5 / 98.2 |
+| Fuse.js 7.5 | 57.1 / 84.2 | 67.5 / 90.7 | 85 / 97.5 |
+| Fuse.js 7.5, extended search | 85.2 / 96.5 | 70 / 90.7 | 80.7 / 96.8 |
+| uFuzzy 1.0 | 81.9 / 85.8 | 61.8 / 78.9 | 74.6 / 81.8 |
+| MiniSearch 7.2 | 82.9 / 90.8 | 58.9 / 77.1 | 72.5 / 82.1 |
+
+The queries are synthetic, and written by the author of the thing they measure. Many have more than one right answer, such as
+two artists with a track of the same name, so nothing can get to 100%. The others were used with few changes to their defaults
+(`bench/engines.ts`) and may do better with more.
+
+## Speed
+
+89,379 tracks with artists and albums, on a Ryzen 9 9955HX, in Node 26:
+
+| | creep | radiohead creep | bohemain rhapsody | let me down slowly | To prepare | Memory |
+|---|---|---|---|---|---|---|
+| **Bloodhound** | 2.8 ms | 4.2 ms | 4.0 ms | 5.7 ms | 130 ms | 5.4 MB |
+| Before | 500 ms | 1420 ms | 1541 ms | 1661 ms | 64 ms | 8.0 MB |
+| Fuse.js | 620 ms | 2215 ms | 2624 ms | 2685 ms | 76 ms | 57 MB |
+| Fuse.js, extended search | 364 ms | 611 ms | 496 ms | 445 ms | 104 ms | 39 MB |
+| uFuzzy | 4.7 ms | 6.1 ms | 4.1 ms | 5.5 ms | 55 ms | 8.0 MB |
+| MiniSearch | 0.2 ms | 1.2 ms | 1.6 ms | 17 ms | 1317 ms | 106 MB |
+
+In Chrome, preparing that list in a worker keeps the page busy for 34 ms, the first answer comes after 127 ms, and those while
+typing take 3 to 6 ms.
+
+## How it works
+
+**Every word once.** Those tracks have 844,000 words, but only 77,000 different ones. The index has the text of each of
+those once, and the records are lists of 16-bit numbers (`src/build.blood`).
+
+**Edits are counted 64 at a time.** Each word of the query is compared with all different words, in a single pass over their
+letters that gives the edit distance to the word, that to its start, and whether it is inside (`src/match.blood`). Most words
+are skipped, because a set of their letters shows that too many are missing.
+
+**Only new words are compared.** While someone types, the grades of the words before the last are still there from the last search.
+
+**One pass over the records** combines the grades, 16 entries at a time until something matters. Only the best are kept, so
+nothing is sorted but those (`src/rank.blood`).
+
+The score of a record is how well each word of the query is matched, wherever that is. Longer words count more. It is a bit
+better if the words are in the same order, at the start, or all there is in a field. If several records are equally good, the
+shortest is first, and then the first in the list.
+
+## Native
+
+`List` in `src/list.blood` is the same for Blood programs. There is also a command, for which tabs separate fields:
+
+```sh
+$ bloodhound -n 1 "radiohed crep" tracks.tsv
+Creep	Radiohead	Pablo Honey
+```
+
+It only knows the accents of Latin, Greek and Cyrillic letters. JavaScript has all of Unicode.
+
+## Build
+
+Needs Blood 0.0.20, Node 24 or later, and Clang 16 or later with `wasm-ld` (`$BLOOD_CC` and `$BLOOD_WASM_LD` if they are not on
+`PATH`).
+
+```sh
+pnpm install
+pnpm build                    # dist/
+pnpm check && pnpm test
+blood build -o bloodhound     # the command
+
+pnpm quality                  # about a minute, then seconds: answers of the others are kept
+pnpm speed
+```
+
+`blood test` has the test suites of [damlev](https://github.com/microsoft/damlev) and
+[javascript-algorithms](https://github.com/trekhleb/javascript-algorithms), and compares the engine with slow and simple versions
+of the same. Edit distance is the restricted kind: two swapped letters cannot have another between them.

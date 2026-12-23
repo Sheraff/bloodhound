@@ -1,0 +1,72 @@
+/// The command line: finds lines, best first.
+namespace bloodhound
+
+priv const HELP: str = """
+    Usage: bloodhound [OPTIONS] QUERY [FILE]
+
+    Print the lines of a file, or of standard input, that are most like QUERY. Tabs separate fields.
+
+    Options:
+      -n COUNT    Print at most this many lines (12)
+      --scores    Start each line with its score, from 0 to 1, and a tab
+      --help      Print this
+    """
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    run() catch {
+        std.sys.IoError { kind, .. } => {
+            // Whoever reads this has seen enough.
+            if kind is .BrokenPipe { return 0 }
+            std.sys.Stdio.eprintln("bloodhound: could not read or write")
+            1
+        },
+    }
+}
+
+priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let limit = 12u64
+    let scores = false
+    let rest: Vec<str> = []
+    let i = 0u64
+    while i < args.len() {
+        let arg = args[i].clone()
+        i = i + 1
+        match arg {
+            "--help" => { std.sys.Stdio.write_out(HELP)?; return 0 },
+            "--scores" => { scores = true },
+            "-n" => {
+                let count = if i < args.len() { std.num.parse_u64(args[i]) catch { _ => 0 } } else { 0 }
+                if count == 0 { std.sys.Stdio.eprintln("bloodhound: -n needs a number"); return 2 }
+                limit = count
+                i = i + 1
+            },
+            _ => { rest.push(arg) },
+        }
+    }
+    if rest.is_empty() || rest.len() > 2 { std.sys.Stdio.eprintln(HELP); return 2 }
+
+    let input = std.bytes.Bytes.new()
+    if rest.len() == 2 {
+        std.sys.Fs.read_into(rest[1], mut input)?
+    } else {
+        while std.sys.Stdio.read_in(mut input)? > 0 {}
+    }
+    let text = std.text.from_utf8_lossy(input)
+    let lines = text.lines()
+    let items = [line.replace("\t", "\u{1f}") for line in lines]
+    let out = std.bytes.Bytes.new()
+    for m in List.new(items).search(rest[0], std.num.min(limit, items.len())) {
+        if scores {
+            let thousandths = std.num.min(m.score * 1000 / PERFECT.to_u64(), 1000)
+            out.push_u64(thousandths / 1000)
+            out.push_byte('.')
+            for unit in [100u64, 10, 1] { out.push_byte('0' + (thousandths / unit % 10).to_u8()) }
+            out.push_byte('\t')
+        }
+        out.push_str(lines[m.index])
+        out.push_byte('\n')
+    }
+    std.sys.Stdio.write_out(out)?
+    0
+}
