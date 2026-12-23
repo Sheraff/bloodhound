@@ -1,8 +1,8 @@
 # Bloodhound
 
 Search for lists of short texts, such as the tracks, artists and albums of a music library. It forgives typos, missing accents,
-missing spaces, and words in any order. The engine is written in [Blood](https://blood-lang.org) and is 8 kB of WebAssembly
-(compressed); with the JavaScript around it, it is 13 kB.
+missing spaces, and words in any order. The engine is written in [Blood](https://blood-lang.org) and is 10 kB of WebAssembly
+(compressed); with the JavaScript around it, it is 17 kB.
 
 ```ts
 import { createMatcher } from "@sheraff/bloodhound"
@@ -58,15 +58,15 @@ two artists with a track of the same name, so nothing can get to 100%. The other
 
 | | creep | radiohead creep | bohemain rhapsody | let me down slowly | To prepare | Memory |
 |---|---|---|---|---|---|---|
-| **Bloodhound** | 2.8 ms | 4.2 ms | 4.0 ms | 5.7 ms | 130 ms | 5.4 MB |
+| **Bloodhound** | 1.0 ms | 1.6 ms | 1.0 ms | 2.9 ms | 142 ms | 5.0 MB |
 | Before | 500 ms | 1420 ms | 1541 ms | 1661 ms | 64 ms | 8.0 MB |
 | Fuse.js | 620 ms | 2215 ms | 2624 ms | 2685 ms | 76 ms | 57 MB |
 | Fuse.js, extended search | 364 ms | 611 ms | 496 ms | 445 ms | 104 ms | 39 MB |
-| uFuzzy | 4.7 ms | 6.1 ms | 4.1 ms | 5.5 ms | 55 ms | 8.0 MB |
-| MiniSearch | 0.2 ms | 1.2 ms | 1.6 ms | 17 ms | 1317 ms | 106 MB |
+| uFuzzy | 4.3 ms | 5.7 ms | 3.9 ms | 5.2 ms | 93 ms | 8.0 MB |
+| MiniSearch | 0.2 ms | 1.2 ms | 1.5 ms | 9.8 ms | 949 ms | 106 MB |
 
-In Chrome, preparing that list in a worker keeps the page busy for 34 ms, the first answer comes after 127 ms, and those while
-typing take 3 to 6 ms.
+In Chrome, preparing that list in a worker keeps the page busy for 34 ms, the first answer comes after 112 ms, and those while
+typing take 1 to 4 ms.
 
 ## How it works
 
@@ -75,12 +75,13 @@ those once, and the records are lists of 16-bit numbers (`src/build.blood`).
 
 **Edits are counted 64 at a time.** Each word of the query is compared with all different words, in a single pass over their
 letters that gives the edit distance to the word, that to its start, and whether it is inside (`src/match.blood`). Most words
-are skipped, because a set of their letters shows that too many are missing.
+are skipped, 16 at a time, because a set of their letters shows that too many are missing.
 
 **Only new words are compared.** While someone types, the grades of the words before the last are still there from the last search.
 
-**One pass over the records** combines the grades, 16 entries at a time until something matters. Only the best are kept, so
-nothing is sorted but those (`src/rank.blood`).
+**Most records are not looked at.** One pass goes over 16 entries at a time until a word matters. Once there are enough good
+records, words that cannot get another one among them no longer matter: `me` alone is not enough for `let me down slowly`. Only
+the best are kept, so nothing is sorted but those (`src/rank.blood`).
 
 The score of a record is how well each word of the query is matched, wherever that is. Longer words count more. It is a bit
 better if the words are in the same order, at the start, or all there is in a field. If several records are equally good, the
@@ -99,7 +100,7 @@ It only knows the accents of Latin, Greek and Cyrillic letters. JavaScript has a
 
 ## Build
 
-Needs Blood 0.0.20, Node 24 or later, and Clang 16 or later with `wasm-ld` (`$BLOOD_CC` and `$BLOOD_WASM_LD` if they are not on
+Needs Blood 0.0.20, Node 24 or later, and Clang 19 or later with `wasm-ld` (`$BLOOD_CC` and `$BLOOD_WASM_LD` if they are not on
 `PATH`).
 
 ```sh
