@@ -4,6 +4,10 @@ Search for lists of short texts, such as the tracks, artists and albums of a mus
 missing spaces, and words in any order. The engine is written in [Blood](https://blood-lang.org) and is 12 kB of WebAssembly
 (compressed); with the JavaScript around it, it is 20 kB.
 
+```sh
+npm install "github:Sheraff/bloodhound#semver:^0.1.0"
+```
+
 ```ts
 import { createMatcher } from "@sheraff/bloodhound"
 
@@ -127,6 +131,8 @@ blood build -o bloodhound     # the command
 pnpm quality                  # about a minute, then seconds: answers of the others are kept
 pnpm speed
 ```
+
+To release a version, change it in `package.json`. GitHub then makes a tag with the built files, which are in no branch.
 
 `blood test` has the test suites of [damlev](https://github.com/microsoft/damlev) and
 [javascript-algorithms](https://github.com/trekhleb/javascript-algorithms), and compares the engine with slow and simple versions
