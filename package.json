@@ -13,6 +13,14 @@
 		".": "./dist/index.js",
 		"./worker": "./dist/client.js"
 	},
+	"types": "./dist/index.d.ts",
+	"typesVersions": {
+		"*": {
+			"worker": [
+				"./dist/client.d.ts"
+			]
+		}
+	},
 	"scripts": {
 		"build": "node scripts/build.mjs",
 		"check": "blood check && tsc",
