@@ -130,6 +130,8 @@ export class Matcher {
 	#grades: number
 	#room = 0
 	#threshold: number
+	#fill: boolean
+	#count: number
 
 	constructor(module: WebAssembly.Module, source: Source) {
 		this.#module = module
@@ -164,6 +166,8 @@ export class Matcher {
 		this.#best = slice(memory, source.limit, 8)
 		this.#grades = memory.take(0)
 		this.#threshold = source.threshold
+		this.#fill = source.fill
+		this.#count = source.count
 	}
 
 	/** How much memory this uses, in bytes. */
@@ -196,16 +200,31 @@ export class Matcher {
 			this.#memory.take((words - this.#room) * this.#words * 2)
 			this.#room = words
 		}
-		const found = this.#memory.exports.bh_search(
-			...this.#fixed, at, written, whole ? 1 : 0, this.#threshold,
-			...this.#state, this.#grades, this.#room * this.#words, ...this.#rest, ...this.#best,
-		)
-		// Each result is a number of 64 bits, with the place in the low half and the score in the high one.
-		const best = new Uint32Array(this.#memory.exports.memory.buffer, this.#best[0], found * 2)
-		const matches: Match[] = []
-		for (let i = 0; i < best.length; i += 2) {
-			matches.push({ index: best[i]!, score: best[i + 1]! / PERFECT })
+		if (!words) return []
+		const run = (least: number, loose: boolean): Match[] => {
+			const found = this.#memory.exports.bh_search(
+				...this.#fixed, at, written, whole ? 1 : 0, least, loose ? 1 : 0,
+				...this.#state, this.#grades, this.#room * this.#words, ...this.#rest, ...this.#best,
+			)
+			// Each result is a number of 64 bits, with the place in the low half and the score in the high one.
+			const best = new Uint32Array(this.#memory.exports.memory.buffer, this.#best[0], found * 2)
+			return Array.from({ length: found }, (_, i) => ({ index: best[i * 2]!, score: best[i * 2 + 1]! / PERFECT }))
 		}
+		const matches = run(this.#threshold, false)
+		const [, limit] = this.#best
+		if (!this.#fill || matches.length >= limit) return matches
+
+		// There is room for all matches among these, so without them there are still enough.
+		const known = new Set(matches.map(match => match.index))
+		const most = (this.#threshold - 1) / PERFECT
+		const add = ({ index, score }: Match) => {
+			if (matches.length >= limit || known.has(index)) return
+			known.add(index)
+			matches.push({ index, score: Math.min(score, most) })
+		}
+		run(1, true).forEach(add)
+		// Some may have nothing in common with the query at all.
+		for (let index = 0; matches.length < Math.min(limit, this.#count); index++) add({ index, score: 0 })
 		return matches
 	}
 }

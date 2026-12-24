@@ -31,6 +31,8 @@ struct Request {
     weights: [u32]
     /// Records with a lower score are left out.
     least: u32
+    /// Whether any text in common counts, to find what is least different when there is not enough that matches.
+    loose: bool
 }
 
 /// Puts the best records for a query in `best`, and returns how many there are. The high half of each has its score, the low one
@@ -79,6 +81,11 @@ fn search(
         if !known {
             let from = tokens * MAX_JOINS * JOIN
             scan(index, token, mut grades[tokens * count..(tokens + 1) * count], mut joins[from..from + MAX_JOINS * JOIN])
+        }
+        if request.loose {
+            scan_loosely(index, token, mut grades[tokens * count..(tokens + 1) * count])
+            // These are not the grades for another search.
+            memory[slot] = 0
         }
         let letters = 0u32
         for b in token { if b & 0xc0 != 0x80 { letters = letters + 1 } }

@@ -76,7 +76,7 @@ pub fn List.search(list: List, query: str, limit: u64) -> Vec<Match> {
     let grades = std.Vec.filled<u16>(tokens * count, 0)
     let rest = std.Vec.filled<u32>(list.longest, 0)
     let best = std.Vec.filled<u64>(limit, 0)
-    let request = Request { query: folded, whole: true, weights: [], least: LEAST }
+    let request = Request { query: folded, whole: true, weights: [], least: LEAST, loose: false }
     let found = bloodhound.search(index, request, mut memory, mut joins, mut grades, mut rest, mut best)
     [Match { index: key & 0xffff_ffff, score: key >> 32 } for key in best[0..found]]
 }

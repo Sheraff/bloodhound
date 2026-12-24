@@ -104,6 +104,31 @@ test("a limit does not change what is best", async () => {
 	}
 })
 
+test("what is least different can fill up the results", async () => {
+	const genres = ["rock", "indie rock", "hip hop", "death metal", "jazz", "electronic", "folk", "ambient", "", "techno"]
+	const plain = await createMatcher(genres, { limit: 8 })
+	const filled = await createMatcher(genres, { limit: 8, fill: true })
+	const all = await createMatcher(genres, { limit: Infinity, fill: true })
+	for (const query of ["rokc", "metal", "elektro", "radiohead", "hip hop", "zzqqxxjj", "x", "宇多田", "!!"]) {
+		const matches = plain.search(query)
+		const more = filled.search(query)
+		// Matches are the same, and first. The rest can be told by the score.
+		assert.deepEqual(more.slice(0, matches.length), matches, query)
+		assert.equal(more.length, 8)
+		assert.ok(more.slice(matches.length).every(match => match.score < 0.2))
+		assert.deepEqual(all.search(query).map(match => match.index).sort((a, b) => a - b), genres.map((_, i) => i))
+		// It leaves nothing behind for the next search.
+		assert.deepEqual(filled.search("rokc"), (await createMatcher(genres, { limit: 8, fill: true })).search("rokc"))
+	}
+	assert.equal(genres[filled.search("mettle")[0]!.index], "death metal")
+	assert.equal(genres[filled.search("qqqjaqqq")[0]!.index], "jazz")
+	// Nothing was asked for.
+	assert.deepEqual(filled.search(""), [])
+	assert.deepEqual(filled.search("  "), [])
+	assert.deepEqual((await createMatcher([], { fill: true })).search("a"), [])
+	assert.equal((await createMatcher(["a", "b"], { fill: true, threshold: 0 })).search("a").length, 2)
+})
+
 test("each word of a query needs one of its own", async () => {
 	for (const [query, ...items] of [
 		["go go go", "Go Go", "Go", "Go Go Go", "Go Go Go Go"], ["la la land", "La Land", "Land", "La La Land"],

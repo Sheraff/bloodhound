@@ -41,10 +41,10 @@ pub fn count_words(query: [u8]) -> u32 { bloodhound.count_words(query).to_u32() 
 /// Returns how many records were found. See `search`.
 @export("bh_search")
 pub fn search(
-    text: [u8], sizes: [u8], letters: [u32], records: [u16], weights: [u32], query: [u8], whole: u32, least: u32,
+    text: [u8], sizes: [u8], letters: [u32], records: [u16], weights: [u32], query: [u8], whole: u32, least: u32, loose: u32,
     mut memory: [u8], mut joins: [u64], mut grades: [u16], mut rest: [u32], mut best: [u64],
 ) -> u32 {
     let index = bloodhound.Index { text, sizes, letters, records }
-    let request = bloodhound.Request { query, whole: whole != 0, weights, least }
+    let request = bloodhound.Request { query, whole: whole != 0, weights, least, loose: loose != 0 }
     bloodhound.search(index, request, mut memory, mut joins, mut grades, mut rest, mut best).to_u32()
 }

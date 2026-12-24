@@ -391,3 +391,21 @@ priv fn scan_shared(index: Index, p: Pattern, token: [u8], mut grades: [u16]) {
         from = from + BLOCK
     }
 }
+
+/// The most that sharing some text is worth in `scan_loosely`, which is less than any grade of `scan`.
+priv const LOOSE: u64 = 40
+
+/// Gives a low grade to all words without one that share any text with a word of the query, if only a letter.
+@overflow(wrap)
+fn scan_loosely(index: Index, token: [u8], mut grades: [u16]) {
+    let p = Pattern.new(token)
+    let at = 0u64
+    for i in 0..index.sizes.len() {
+        let size = index.sizes[i].to_u64()
+        let word = index.text[at..at + size]
+        at = at + size
+        if grades[i] & 0xff != 0 || p.letters & index.letters[i] & ~FOREIGN == 0 { continue }
+        let (len, _) = p.shared(word)
+        if len > 0 { grades[i] = grades[i] | std.num.max(LOOSE * len / p.len, 1).to_u16() }
+    }
+}

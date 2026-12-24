@@ -6,8 +6,13 @@ export type Options<T> = {
 	keys?: readonly (Key<T> | { key: Key<T>, weight: number })[]
 	/** The most results that a search can return: 12 if not given. */
 	limit?: number
-	/** The lowest score of a result, from 0 to 1: 0.2 if not given. */
+	/** The lowest score of a match, from 0 to 1: 0.2 if not given. */
 	threshold?: number
+	/**
+	 * Whether to add what is least different when there are fewer matches than `limit`, so that there are always as many results if
+	 * the list has them. Those come after all matches, and their scores are below the threshold.
+	 */
+	fill?: boolean
 }
 
 /** The text of a list, which is all that a matcher needs of it. */
@@ -19,6 +24,7 @@ export type Source = {
 	weights: number[]
 	threshold: number
 	limit: number
+	fill: boolean
 }
 
 // As in the engine.
@@ -44,7 +50,7 @@ function read(value: unknown, path: readonly string[], at: number, text: string)
 	return text + (CONTROLS.test(string) ? string.replaceAll(CONTROLS_ALL, " ") : string) + VALUE_END
 }
 
-export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, threshold = 0.2 }: Options<T>): Source {
+export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, threshold = 0.2, fill = false }: Options<T>): Source {
 	if (!keys.length || keys.length > 255) throw new RangeError("There have to be between 1 and 255 keys")
 	if (!(limit > 0)) throw new RangeError("The limit has to be more than 0")
 	const fields = keys.map(field => {
@@ -75,6 +81,7 @@ export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, thresho
 		weights: fields.map(field => Math.round(field.weight * PERFECT)),
 		threshold: Math.max(1, Math.round(threshold * PERFECT)),
 		limit: Math.max(1, Math.min(Math.ceil(limit), count)),
+		fill,
 	}
 }
 

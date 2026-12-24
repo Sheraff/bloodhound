@@ -29,7 +29,8 @@ input.addEventListener("input", async () => {
 |---|---|
 | `keys` | Paths, which can go through arrays, or functions that return text. `{ key, weight }` makes a field count less, with a weight from 0 to 1. Not needed for a list of strings |
 | `limit` | The most results, 12 by default |
-| `threshold` | The lowest score of a result, 0.2 by default |
+| `threshold` | The lowest score of a match, 0.2 by default |
+| `fill` | Whether to fill up to `limit` with what is least different, if there are not enough matches. For browsing that shows things one might not have thought of; without it, the default, a search can find nothing. Those come after all matches, with scores below `threshold` |
 
 A score is 1 if a field is the same as the query, apart from case, accents and punctuation, however long it is. Anything else has
 less. The weight of a field limits its score: the same text in one with a weight of 0.6 has 0.6. Weights have six decimals.
