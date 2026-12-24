@@ -5,7 +5,11 @@ import { extract, type Key, type Options } from "./text.ts"
 export type { Key, Match, Options }
 
 export type WorkerMatcher = {
-	/** The best matches, the best first. Nothing if there was a newer search, or if this was closed, before it was done. */
+	/**
+	 * The best matches, the best first. Nothing if there was a newer search, or if this was closed, before it was done.
+	 *
+	 * If the worker fails, so do this and all later searches. A new matcher gets a new worker.
+	 */
 	search(query: string): Promise<Match[] | undefined>
 	/** Frees the memory of the list. */
 	close(): void
@@ -16,16 +20,18 @@ type Waiting = { resolve(matches: Match[] | undefined): void, reject(error: Erro
 /** The search of a list that has no answer yet. */
 type List = { search: number, waiting?: Waiting }
 
-let shared: { worker: Worker, lists: Map<number, List> } | undefined
+type Connection = { worker: Worker, lists: Map<number, List>, failed?: Error }
+
+let shared: Connection | undefined
 let lastId = 0
 
-/** All lists have the same worker, which goes away with the last of them. */
-function connect() {
+/** All lists have the same worker, which goes away with the last of them, or if it fails. */
+function connect(): Connection {
 	if (shared) return shared
 	const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" })
-	const lists = new Map<number, List>()
+	const connection: Connection = { worker, lists: new Map() }
 	worker.onmessage = ({ data: { id, search, matches, error } }: MessageEvent<Response>) => {
-		const list = lists.get(id)
+		const list = connection.lists.get(id)
 		// An older search may have been running already when the newer one was sent.
 		if (!list?.waiting || list.search !== search) return
 		const { resolve, reject } = list.waiting
@@ -33,19 +39,31 @@ function connect() {
 		if (matches) resolve(matches)
 		else reject(new Error(error))
 	}
-	worker.onerror = event => {
-		for (const list of lists.values()) {
-			list.waiting?.reject(new Error(event.message || "The worker could not start"))
+	// Errors of a search come as messages, so after any other there is nothing to expect from this worker.
+	const fail = (reason: string) => {
+		connection.failed = new Error(reason)
+		disconnect(connection)
+		for (const list of connection.lists.values()) {
+			list.waiting?.reject(connection.failed)
 			list.waiting = undefined
 		}
 	}
-	return shared = { worker, lists }
+	worker.onerror = event => fail(event.message || "The worker could not start")
+	worker.onmessageerror = () => fail("The worker sent something that could not be read")
+	return shared = connection
+}
+
+/** The next list gets a new worker. */
+function disconnect(connection: Connection) {
+	connection.worker.terminate()
+	if (shared === connection) shared = undefined
 }
 
 /** Like `createMatcher`, in a worker. Only getting the text out of the list happens here. */
 export function createWorkerMatcher<T>(list: Iterable<T>, options: Options<T> = {}): WorkerMatcher {
 	const source = extract(list, options)
-	const { worker, lists } = connect()
+	const connection = connect()
+	const { worker, lists } = connection
 	const id = ++lastId
 	const own: List = { search: 0 }
 	lists.set(id, own)
@@ -54,6 +72,7 @@ export function createWorkerMatcher<T>(list: Iterable<T>, options: Options<T> = 
 	return {
 		search(query) {
 			if (!lists.has(id)) return Promise.resolve(undefined)
+			if (connection.failed) return Promise.reject(connection.failed)
 			own.waiting?.resolve(undefined)
 			return new Promise((resolve, reject) => {
 				own.waiting = { resolve, reject }
@@ -63,11 +82,9 @@ export function createWorkerMatcher<T>(list: Iterable<T>, options: Options<T> = 
 		close() {
 			if (!lists.delete(id)) return
 			own.waiting?.resolve(undefined)
-			send({ type: "close", id })
-			if (!lists.size) {
-				worker.terminate()
-				shared = undefined
-			}
+			if (connection.failed) return
+			if (lists.size) send({ type: "close", id })
+			else disconnect(connection)
 		},
 	}
 }

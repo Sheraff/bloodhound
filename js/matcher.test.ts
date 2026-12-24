@@ -58,6 +58,67 @@ test("the score is 1 if a field is the same as the query, and only then", async 
 	assert.ok(Math.abs(weighted.search("creep")[0]!.score - 0.6) < 0.001)
 })
 
+test("the same text is found however long it is", async () => {
+	const words = (count: number) => Array.from({ length: count }, (_, i) => `word${i % 7}x${i}`)
+	const texts = [
+		words(16).join(" "), words(17).join(" "), words(40).join(" and "), words(3000).join(" "), "x".repeat(64), "x".repeat(65), "x".repeat(119),
+		"x".repeat(120), "x".repeat(121), "x".repeat(5000), "宇".repeat(64), "宇".repeat(65), "宇".repeat(300), "& and ".repeat(20),
+	]
+	// With what is almost the same.
+	const items = texts.flatMap(text => [text, `${text}y`, text.slice(0, -1), `y ${text}`, `${text} y`])
+	const matcher = await createMatcher(items, { limit: Infinity })
+	const normal = (text: string) => text.trim().replaceAll("&", "and").replace(/ +/g, " ")
+	for (const item of items) {
+		const matches = matcher.search(item)
+		const same = items.flatMap((other, i) => normal(other) === normal(item) ? [i] : [])
+		assert.deepEqual(matches.filter(match => match.score === 1).map(match => match.index).sort((a, b) => a - b), same, item.slice(0, 80))
+		assert.ok(same.includes(matches[0]!.index))
+	}
+	// More than any text of the list, but the start of it is one.
+	assert.ok(matcher.search(`${words(3000).join(" ")} ${"more ".repeat(5000)}`).every(match => match.score < 1))
+})
+
+test("the weight of a field is the score of the same text", async () => {
+	for (const weight of [0.2, 0.25, 1 / 3, 0.5, 0.6, 0.75, 0.999, 1]) {
+		for (const threshold of [weight, 0.2]) {
+			const matcher = await createMatcher(["creep"], { keys: [{ key: "", weight }], threshold })
+			const [match] = matcher.search("creep")
+			assert.ok(match && Math.abs(match.score - weight) < 1e-6, `${weight}: ${match?.score}`)
+			if (weight !== 1 / 3) assert.equal(match.score, weight)
+		}
+	}
+	for (const weight of [-1, 1.1, NaN]) await assert.rejects(createMatcher(["a"], { keys: [{ key: "", weight }] }), RangeError)
+})
+
+test("a boost decides between matches that are about as good", async () => {
+	const items = [{ name: "Hello", plays: 1 }, { name: "Hello", plays: 100 }, { name: "Hello there", plays: 10 }, { name: "Hello there you", plays: 100 }]
+	const order = async (query: string, boost?: (item: (typeof items)[number]) => number) =>
+		(await createMatcher(items, { keys: ["name"], boost })).search(query)
+	const plain = await order("hello")
+	const boosted = await order("hello", item => item.plays / 100)
+	assert.deepEqual(plain.map(match => match.index), [0, 1, 2, 3])
+	assert.deepEqual(boosted.map(match => match.index), [1, 0, 3, 2])
+	// It is not part of the score.
+	for (const { index, score } of boosted) assert.equal(score, plain.find(match => match.index === index)!.score)
+	// Nothing gets before the same text.
+	assert.equal((await order("hello there", item => item.plays === 10 ? 0 : 1))[0]!.index, 2)
+	assert.deepEqual((await order("hello", () => NaN)).map(match => match.index), [0, 1, 2, 3])
+})
+
+test("a limit does not change what is best", async () => {
+	const rand = random(7)
+	const words = ["a", "a", "the", "the", "me", "them", "love", "lover", "clover", "low", "slowly", "x", "axe", "&"]
+	const some = (most: number) => Array.from({ length: 1 + Math.floor(rand() * most) }, () => words[Math.floor(rand() * words.length)]).join(" ")
+	const items = Array.from({ length: 8000 }, () => ({ a: some(4), b: some(6), boost: rand() ** 3 }))
+	const options: Options<(typeof items)[number]> = { keys: [{ key: "a", weight: 0.8 }, "b"], boost: item => item.boost, threshold: 0.3 }
+	const all = await createMatcher(items, { ...options, limit: Infinity })
+	const few = await createMatcher(items, { ...options, limit: 5 })
+	for (let i = 0; i < 40; i++) {
+		const query = some(4)
+		assert.deepEqual(few.search(query), all.search(query).slice(0, 5), query)
+	}
+})
+
 test("each word of a query needs one of its own", async () => {
 	for (const [query, ...items] of [
 		["go go go", "Go Go", "Go", "Go Go Go", "Go Go Go Go"], ["la la land", "La Land", "Land", "La La Land"],
@@ -193,4 +254,39 @@ test("an answer that comes after a newer search is not used", async () => {
 	assert.equal(await older, undefined)
 	assert.equal((await newer)?.[0]?.index, 0)
 	matcher.close()
+})
+
+test("a worker that fails", async () => {
+	const workers: { onerror?: (event: { message: string }) => void, onmessage?: (event: { data: unknown }) => void, sent: any[], done?: boolean }[] = []
+	Object.assign(globalThis, {
+		Worker: class {
+			sent: unknown[] = []
+			done = false
+			constructor() { workers.push(this) }
+			postMessage(data: unknown) { this.sent.push(data) }
+			terminate() { this.done = true }
+		},
+	})
+	const { createWorkerMatcher } = await import("./client.ts")
+	const [a, b] = [createWorkerMatcher(["alpha"]), createWorkerMatcher(["beta"])]
+	const waiting = a.search("al")
+	workers[0]!.onerror!({ message: "no such file" })
+	await assert.rejects(waiting, /no such file/)
+	await assert.rejects(a.search("alp"), /no such file/)
+	await assert.rejects(b.search("be"), /no such file/)
+	assert.equal(workers[0]!.done, true)
+
+	const c = createWorkerMatcher(["gamma"])
+	assert.equal(workers.length, 2)
+	// Closing what failed leaves the new worker alone.
+	a.close()
+	b.close()
+	assert.equal(await a.search("al"), undefined)
+	const found = c.search("ga")
+	const { id, search } = workers[1]!.sent.at(-1)
+	workers[1]!.onmessage!({ data: { id, search, matches: [{ index: 0, score: 1 }] } })
+	assert.equal((await found)?.[0]?.index, 0)
+	assert.equal(workers[1]!.done, false)
+	c.close()
+	assert.equal(workers[1]!.done, true)
 })

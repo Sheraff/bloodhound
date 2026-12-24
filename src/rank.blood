@@ -1,11 +1,35 @@
 /// Finds the best records.
 namespace bloodhound
 
-/// How much the grades of a value count, out of 1024, if it is the same as the query. Any other counts less.
+/// How much the grades of a value count if it is the same as the query. For any other this is 614 at most.
 priv const SAME: u32 = 640
 
-/// The score of a record with a value that is the same as the query, in a field that counts in full.
-const PERFECT: u32 = 39843
+/// The score of a record with a value that is the same as the query, in a field that counts in full. Weights have the same
+/// scale, so that such a value in another field has just its weight.
+const PERFECT: u32 = 1000000
+
+/// The most that a boost adds to a score when records are compared: 1/25. That is not enough for anything to get before a value
+/// that is the same as the query, as all others have less than 0.96 of `PERFECT`.
+priv const BOOST: u32 = 255 * 25
+
+/// What a grade adds to a score in a field with a weight. `more` is out of `SAME`.
+@inline
+@overflow(wrap)
+priv fn weighted(grade: u32, more: u32, weight: u32) -> u32 {
+    ((grade * more).to_u64() * weight.to_u64() / (EXACT * SAME).to_u64()).to_u32()
+}
+
+/// What records are compared by.
+@inline
+@overflow(wrap)
+priv fn boosted(score: u32, boost: u32) -> u32 { score + (score.to_u64() * boost.to_u64() / BOOST.to_u64()).to_u32() }
+
+/// The score that was boosted.
+@overflow(wrap)
+priv fn unboosted(rank: u32, boost: u32) -> u32 {
+    let score = (rank.to_u64() * BOOST.to_u64() / (BOOST + boost).to_u64()).to_u32()
+    if boosted(score, boost) < rank { score + 1 } else { score }
+}
 
 /// Not a word of the query.
 priv const NONE: u64 = 99
@@ -13,17 +37,34 @@ priv const NONE: u64 = 99
 /// Bytes to remember a word of the query: its size and text.
 const MEMORY: u64 = 128
 
-/// Puts the best records for `query` in `best`, and returns how many there are. The high half of each has its score, the low
-/// one its number.
+/// What a search is for, and how records are compared.
+@derive(Copy)
+struct Request {
+    query: [u8]
+    /// Whether that is all of the query. If not, nothing is known to be the same.
+    whole: bool
+    /// How much each field counts, out of `PERFECT`.
+    weights: [u32]
+    /// For each record, how much it is preferred over others that are about as good, out of 255. Can be empty.
+    boosts: [u8]
+    /// Records with a lower score are left out.
+    least: u32
+}
+
+/// Puts the best records for a query in `best`, and returns how many there are. The high half of each has its score, the low one
+/// its number.
 ///
-/// `grades` needs an entry for each word of the index and each word of the query, of which there are `count_words`. `memory` (`MAX_TOKENS * MEMORY`) and `joins` (`MAX_TOKENS * MAX_JOINS * JOIN`) go with it. If all three are left
-/// alone between queries, only words that changed are compared with the index again.
-/// `weights` is how much each field counts, out of 255. Records with a score below `least` are left out, and
-/// only those with a value that is the same as the query have `PERFECT`.
+/// `grades` needs an entry for each word of the index and each word of the query, of which there are `count_words`. `memory`
+/// (`MAX_TOKENS * MEMORY`) and `joins` (`MAX_TOKENS * MAX_JOINS * JOIN`) go with it. If all three are left alone between
+/// queries, only words that changed are compared with the index again.
+///
+/// Only the first `MAX_TOKENS` words are looked for. The others matter for values that are the same as the query, and `rest`
+/// needs room for as many as a value can have.
 @overflow(wrap)
 fn search(
-    index: Index, weights: [u8], query: [u8], least: u32, mut memory: [u8], mut joins: [u64], mut grades: [u16], mut best: [u64],
+    index: Index, request: Request, mut memory: [u8], mut joins: [u64], mut grades: [u16], mut rest: [u32], mut best: [u64],
 ) -> u64 {
+    let query = request.query
     let count = index.sizes.len()
     if count == 0 || best.len() == 0 { return 0 }
     let room = count_words(query)
@@ -69,10 +110,43 @@ fn search(
     }
     if tokens == 0 { return 0 }
 
-    // If there are more words than count, nothing is known to be the same as the query.
-    let whole = words.next(query) is .End
-    rank(index.records, count, tokens, worth, earlier, whole, weights, least, joins, grades, mut best)
+
+    // The numbers of the other words. If one is not in the index, or there are too many, no value is the same as the query.
+    let others = Others { count: 0, whole: request.whole, and: NO_WORD, ampersand: NO_WORD }
+    while others.whole {
+        match words.next(query) {
+            .Word => {},
+            .End => { break },
+            _ => { continue },
+        }
+        if others.count == 0 {
+            others.and = index.find(b"and") ?? NO_WORD
+            others.ampersand = index.find([AND]) ?? NO_WORD
+        }
+        let token = words.view_of()
+        let number = if token == b"and" || token.len() == 1 && token[0] == AND { AND_WORD } else { index.find(token) ?? NO_WORD }
+        if number == NO_WORD || others.count == rest.len() { others.whole = false; break }
+        rest[others.count] = number
+        others.count = others.count + 1
+    }
+    rank(index.records, count, tokens, worth, earlier, request, others, rest, joins, grades, mut best)
 }
+
+/// The words of a query after those that are looked for.
+@derive(Copy)
+priv struct Others {
+    count: u64
+    /// Whether a value can be the same as the query.
+    whole: bool
+    /// The numbers of `and` and `&` in the index.
+    and: u32
+    ampersand: u32
+}
+
+/// The number of a word that is not in the index.
+priv const NO_WORD: u32 = 0xffff_ffff
+/// Stands for both `and` and `&`.
+priv const AND_WORD: u32 = 0xffff_fffe
 
 /// The word is a reason to look at a record.
 priv const LOOK: u8 = 1
@@ -110,24 +184,23 @@ priv fn mark(grades: [u16], joins: [u64], least: u32, mut matters: [u8]) -> u32 
 
 @overflow(wrap)
 priv fn rank(
-    records: [u16], count: u64, tokens: u64, worth: [u32; 16], earlier: [u64; 16], whole: bool, weights: [u8], least: u32, joins: [u64], grades: [u16],
-    mut best: [u64],
+    records: [u16], count: u64, tokens: u64, worth: [u32; 16], earlier: [u64; 16], request: Request, others: Others,
+    rest: [u32], joins: [u64], grades: [u16], mut best: [u64],
 ) -> u64 {
     let matters = [0u8; 65536]
     let heaviest = 0u32
-    for w in weights { heaviest = std.num.max(heaviest, w.to_u32()) }
-    if weights.is_empty() { heaviest = 255 }
+    for w in request.weights { heaviest = std.num.max(heaviest, w) }
+    if request.weights.is_empty() { heaviest = PERFECT }
     // What a grade of each word of the query adds to a score at most, and what its best one does.
-    let factor = heaviest * SAME
     let most = [0u32; 16]
     for t in 0..tokens {
         let from = t * MAX_JOINS * JOIN
         let top = mark(grades[t * count..(t + 1) * count], joins[from..from + MAX_JOINS * JOIN], 0, mut matters)
-        most[t] = (top * factor >> 10) * worth[t]
+        most[t] = weighted(top, SAME, heaviest) * worth[t]
     }
     // The least score that is good enough, which goes up once there are as many records as asked for. Noting again which words
     // matter takes some time, so there have to be enough records in between.
-    let needed = least
+    let needed = request.least
     let noted = 0u32
     let looked = 1024u32
     let kept = 0u64
@@ -156,10 +229,10 @@ priv fn rank(
             for t in 0..tokens { all = all + most[t] }
             for t in 0..tokens {
                 // With the best of all others, this word has to add what is missing.
-                let others = all - most[t]
-                let missing = if needed * total > others { needed * total - others } else { 0 }
+                let without = all - most[t]
+                let missing = if needed * total > without { needed * total - without } else { 0 }
                 let grade = 0u32
-                while grade <= EXACT && (grade * factor >> 10) * worth[t] < missing { grade = grade + 1 }
+                while grade <= EXACT && weighted(grade, SAME, heaviest) * worth[t] < missing { grade = grade + 1 }
                 if idle >> t.to_u32() & 1 != 0 { grade = EXACT + 1 }
                 let from = t * MAX_JOINS * JOIN
                 mark(grades[t * count..(t + 1) * count], joins[from..from + MAX_JOINS * JOIN], grade, mut matters)
@@ -192,6 +265,11 @@ priv fn rank(
                 if entry >= WIDE {
                     id = (entry + records[at].to_u32() * WIDE_CODES).to_u64()
                     at = at + 1
+                }
+                let place = (clock - before - 1).to_u64()
+                if place >= MAX_TOKENS && place - MAX_TOKENS < others.count {
+                    let number = if id.to_u32() == others.and || id.to_u32() == others.ampersand { AND_WORD } else { id.to_u32() }
+                    if rest[place - MAX_TOKENS] == number { same = same + 1 }
                 }
                 if matters[entry.to_u64()] == 0 { continue }
                 let hits = 0u32
@@ -231,19 +309,19 @@ priv fn rank(
                 let explained = 0u32
                 for t in 0..tokens { explained = explained + value[t] }
                 // Up to 1/8 more if the query explains all of this value, and a bit for the right order and the start.
-                let more = if whole && same == words && words.to_u64() == tokens { SAME } else {
+                let more = if others.whole && same == words && words.to_u64() == tokens + others.count { SAME } else {
                     512 + std.num.min(quality, explained) * 64 / (words * EXACT) + std.num.min(pairs.popcount(), 3) * 10 + (first & 1) * 8
                 }
-                let weight = if field < weights.len() { weights[field].to_u32() } else { 255 }
+                let weight = if field < request.weights.len() { request.weights[field] } else { PERFECT }
                 for t in 0..tokens {
-                    let new = value[t] * weight * more >> 10
+                    let new = weighted(value[t], more, weight)
                     let old = record[t]
                     let most = std.num.max(new, old)
                     // Two values can also have the same word, as in `Iron Maiden` by Iron Maiden, which is almost as good.
-                    let rest = std.num.min(new, old) * 3 / 4
+                    let second = std.num.min(new, old) * 3 / 4
                     let left = if earlier[t] == NONE { 0 } else { spare[earlier[t]] }
                     record[t] = std.num.max(most, left)
-                    spare[t] = if left > most { most } else { std.num.max(rest, left) }
+                    spare[t] = if left > most { most } else { std.num.max(second, left) }
                     value[t] = 0
                 }
             }
@@ -258,17 +336,28 @@ priv fn rank(
                 record[t] = 0
             }
             score = score / total
-            // Of those with the same score the shortest, and then the first, are better.
-            let key = score.to_u64() << 37 | (31 - std.num.min(length, 31)).to_u64() << 32 | (0xffff_ffff - number).to_u64()
-            if score >= needed { kept = keep(mut best, kept, key) }
-            if kept == best.len() && (best[0] >> 37).to_u32() > needed {
-                needed = (best[0] >> 37).to_u32()
+            if score >= needed {
+                let boost = if number.to_u64() < request.boosts.len() { request.boosts[number.to_u64()].to_u32() } else { 0 }
+                // Of those that are as good the shortest, and then the first, are better.
+                let key = boosted(score, boost).to_u64() << 37 | (31 - std.num.min(length, 31)).to_u64() << 32
+                    | (0xffff_ffff - number).to_u64()
+                kept = keep(mut best, kept, key)
+                if kept == best.len() {
+                    // Others may have the highest boost.
+                    let worst = (best[0] >> 37).to_u32()
+                    if !request.boosts.is_empty() { worst = (worst.to_u64() * BOOST.to_u64() / (BOOST + 255).to_u64()).to_u32() }
+                    needed = std.num.max(needed, worst)
+                }
             }
         }
         number = number + 1
     }
     sort(mut best[0..kept])
-    for i in 0..kept { best[i] = (best[i] >> 37) << 32 | 0xffff_ffff - (best[i] & 0xffff_ffff) }
+    for i in 0..kept {
+        let number = 0xffff_ffff - (best[i] & 0xffff_ffff)
+        let boost = if number < request.boosts.len() { request.boosts[number].to_u32() } else { 0 }
+        best[i] = unboosted((best[i] >> 37).to_u32(), boost).to_u64() << 32 | number
+    }
     kept
 }
 

@@ -7,6 +7,8 @@ pub struct List {
     priv sizes: Vec<u8>
     priv letters: Vec<u32>
     priv records: Vec<u16>
+    /// The most words of a value.
+    priv longest: u64
 }
 
 @derive(Copy, Eq)
@@ -43,7 +45,7 @@ priv fn List.attempt(items: [str], slots: u64) -> Option<List> {
     let records: Vec<u16> = []
     let table = std.Vec.filled<u32>(slots, 0)
     let starts = std.Vec.filled<u32>(words, 0)
-    let done = Built { words: 0, text: 0, records: 0 }
+    let done = Built {}
     let source: Vec<u8> = []
     for i in 0..items.len() {
         fold(items[i], mut source)
@@ -57,7 +59,7 @@ priv fn List.attempt(items: [str], slots: u64) -> Option<List> {
     let count = padded(done.words)
     .Some(List {
         text: text[0..done.text].to_vec(), sizes: sizes[0..count].to_vec(), letters: letters[0..count].to_vec()
-        records: records[0..done.records].to_vec()
+        records: records[0..done.records].to_vec(), longest: done.longest
     })
 }
 
@@ -71,7 +73,9 @@ pub fn List.search(list: List, query: str, limit: u64) -> Vec<Match> {
     let memory = std.Vec.filled<u8>(MAX_TOKENS * MEMORY, 0)
     let joins = std.Vec.filled<u64>(MAX_TOKENS * MAX_JOINS * JOIN, 0)
     let grades = std.Vec.filled<u16>(tokens * count, 0)
+    let rest = std.Vec.filled<u32>(list.longest, 0)
     let best = std.Vec.filled<u64>(limit, 0)
-    let found = bloodhound.search(index, [], folded, LEAST, mut memory, mut joins, mut grades, mut best)
+    let request = Request { query: folded, whole: true, weights: [], boosts: [], least: LEAST }
+    let found = bloodhound.search(index, request, mut memory, mut joins, mut grades, mut rest, mut best)
     [Match { index: key & 0xffff_ffff, score: key >> 32 } for key in best[0..found]]
 }

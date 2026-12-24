@@ -8,6 +8,11 @@ export type Options<T> = {
 	limit?: number
 	/** The lowest score of a result, from 0 to 1: 0.2 if not given. */
 	threshold?: number
+	/**
+	 * How much an item is preferred over others that match about as well, from 0 to 1: how popular it is, or how recent. The scores
+	 * of matches stay the same, but one with a boost can be before others that have up to 4% more.
+	 */
+	boost?: (item: T) => number
 }
 
 /** The text of a list, which is all that a matcher needs of it. */
@@ -15,12 +20,16 @@ export type Source = {
 	/** Records, each with a `RECORD_END`, in strings of any size. */
 	parts: string[]
 	count: number
+	/** Out of `PERFECT`, as is the threshold. */
 	weights: number[]
-	limit: number
 	threshold: number
+	limit: number
+	/** For each record, out of 255. */
+	boosts?: Uint8Array
 }
 
 // As in the engine.
+export const PERFECT = 1_000_000
 const VALUE_END = "\x1d"
 const RECORD_END = "\x1e"
 const FIELD_END = "\x1f"
@@ -42,14 +51,16 @@ function read(value: unknown, path: readonly string[], at: number, text: string)
 	return text + (CONTROLS.test(string) ? string.replaceAll(CONTROLS_ALL, " ") : string) + VALUE_END
 }
 
-export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, threshold = 0.2 }: Options<T>): Source {
+export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, threshold = 0.2, boost }: Options<T>): Source {
 	if (!keys.length || keys.length > 255) throw new RangeError("There have to be between 1 and 255 keys")
 	if (!(limit > 0)) throw new RangeError("The limit has to be more than 0")
 	const fields = keys.map(field => {
 		const { key, weight } = typeof field === "object" ? field : { key: field, weight: 1 }
+		if (!(weight >= 0 && weight <= 1)) throw new RangeError("Weights have to be from 0 to 1")
 		return { get: typeof key === "function" ? key : undefined, path: typeof key === "string" ? key.split(".").filter(Boolean) : [], weight }
 	})
 	const parts: string[] = []
+	const boosts: number[] = []
 	let part = ""
 	let count = 0
 	for (const item of list) {
@@ -60,13 +71,22 @@ export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, thresho
 		}
 		part += RECORD_END
 		count++
+		// Without a number, there is no boost.
+		if (boost) boosts.push(Math.round(Math.min(Math.max(boost(item) || 0, 0), 1) * 255))
 		if (part.length > 1 << 16) {
 			parts.push(part)
 			part = ""
 		}
 	}
 	parts.push(part)
-	return { parts, count, weights: fields.map(field => field.weight), limit: Math.max(1, Math.min(Math.ceil(limit), count)), threshold }
+	return {
+		parts,
+		count,
+		weights: fields.map(field => Math.round(field.weight * PERFECT)),
+		threshold: Math.max(1, Math.round(threshold * PERFECT)),
+		limit: Math.max(1, Math.min(Math.ceil(limit), count)),
+		boosts: boost && Uint8Array.from(boosts),
+	}
 }
 
 const FOREIGN = /[^\0-\x7f]+/g
@@ -80,4 +100,9 @@ const DIACRITIC = /\p{Diacritic}/gu
 export function fold(text: string): string {
 	// An acute accent on its own is a mistyped apostrophe, and would become a space.
 	return text.replace(FOREIGN, run => run.replaceAll("´", "'").normalize("NFKD").replace(DIACRITIC, "").toLowerCase())
+}
+
+/** A query, folded and without what separates values. */
+export function foldQuery(query: string): string {
+	return fold(CONTROLS.test(query) ? query.replaceAll(CONTROLS_ALL, " ") : query)
 }

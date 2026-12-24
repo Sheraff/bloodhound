@@ -50,9 +50,9 @@ fn letters_of(word: [u8]) -> u32 {
     set
 }
 
-/// How much of each part of an index is written.
+/// How much of each part of an index is written, and the most words and bytes that a value has.
 @derive(Copy, Eq)
-struct Built { words: u64, text: u64, records: u64 }
+struct Built { words: u64 = 0, text: u64 = 0, records: u64 = 0, longest: u64 = 0, longest_bytes: u64 = 0 }
 
 /// The most entries of `records` that a number of bytes can take: a word has at least one, and two entries at most. There is
 /// one more for each value, but those have an end as well.
@@ -79,8 +79,20 @@ fn build(
     let field = 0u64
     let named = false
     let mark = RECORD
+    // The words of this value, and where it starts.
+    let length = 0u64
+    let start = 0u64
     loop {
-        match words.next(src) {
+        let found = words.next(src)
+        if found == .Word {
+            length = length + 1
+        } else if found != .End {
+            done.longest = std.num.max(done.longest, length)
+            done.longest_bytes = std.num.max(done.longest_bytes, words.at - 1 - start)
+            length = 0
+            start = words.at
+        }
+        match found {
             .Word => {
                 let word = words.view_of()
                 let slot = hash(word) & slots
@@ -155,4 +167,28 @@ priv fn same(a: [u8], b: [u8]) -> bool {
         if a[i] != b[i] { return false }
     }
     true
+}
+
+/// The number of a word, if the index has it.
+@overflow(wrap)
+fn Index.find(index: Index, word: [u8]) -> Option<u32> {
+    let letters = letters_of(word)
+    let wanted = std.simd.u32x8.splat(letters)
+    let from = 0u64
+    let at = 0u64
+    while from < index.sizes.len() {
+        let some = (std.simd.u32x8.load_slice(index.letters, from) == wanted).bitmask()
+            | (std.simd.u32x8.load_slice(index.letters, from + 8) == wanted).bitmask() << 8
+        if some != 0 {
+            let start = at
+            for i in from..from + BLOCK {
+                let size = index.sizes[i].to_u64()
+                if size == word.len() && same(index.text[start..start + size], word) { return .Some(i.to_u32()) }
+                start = start + size
+            }
+        }
+        at = at + total(index.sizes, from)
+        from = from + BLOCK
+    }
+    .None
 }

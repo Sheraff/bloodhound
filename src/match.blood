@@ -16,6 +16,8 @@ struct Pattern {
     /// Characters.
     len: u64 = 0
     letters: u32 = 0
+    /// Whether there are more characters than count.
+    cut: bool = false
 }
 
 @overflow(wrap)
@@ -38,6 +40,7 @@ fn Pattern.new(word: [u8]) -> Pattern {
         p.len = p.len + 1
         at = at + size
     }
+    p.cut = at < word.len()
     p
 }
 
@@ -140,6 +143,8 @@ fn Pattern.shared(p: Pattern, word: [u8]) -> (u64, u64) {
 const EXACT: u32 = 250
 priv const START: u32 = 226
 priv const INSIDE: u32 = 150
+/// The most for a word that is only known to have the same start as a very long one.
+priv const LONG: u32 = 180
 /// For a word of the query that is several in the record, as in `acdc` for `AC/DC`, or has the start of the last.
 const JOINED: u32 = 240
 const JOINED_START: u32 = 222
@@ -307,6 +312,8 @@ fn scan(index: Index, token: [u8], mut grades: [u16], mut joins: [u64]) {
             if near & 1 != 0 && size + allowed >= p.len {
                 result = if p.len < 3 && (index.letters[i] | p.letters) & FOREIGN == 0 { grade_short(token, word) }
                     else { grade(p, word, allowed, p.letters & ~index.letters[i] & ~FOREIGN == 0) }
+                // The start of a long word is not the word.
+                if p.cut { result = if size == token.len() && same(word, token) { EXACT } else { std.num.min(result, LONG) } }
                 top = std.num.max(top, result)
             }
             if and && size == 1 && word[0] == AND { result = EXACT }
