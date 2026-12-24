@@ -8,27 +8,11 @@ priv const SAME: u32 = 640
 /// scale, so that such a value in another field has just its weight.
 const PERFECT: u32 = 1000000
 
-/// The most that a boost adds to a score when records are compared: 1/25. That is not enough for anything to get before a value
-/// that is the same as the query, as all others have less than 0.96 of `PERFECT`.
-priv const BOOST: u32 = 255 * 25
-
 /// What a grade adds to a score in a field with a weight. `more` is out of `SAME`.
 @inline
 @overflow(wrap)
 priv fn weighted(grade: u32, more: u32, weight: u32) -> u32 {
     ((grade * more).to_u64() * weight.to_u64() / (EXACT * SAME).to_u64()).to_u32()
-}
-
-/// What records are compared by.
-@inline
-@overflow(wrap)
-priv fn boosted(score: u32, boost: u32) -> u32 { score + (score.to_u64() * boost.to_u64() / BOOST.to_u64()).to_u32() }
-
-/// The score that was boosted.
-@overflow(wrap)
-priv fn unboosted(rank: u32, boost: u32) -> u32 {
-    let score = (rank.to_u64() * BOOST.to_u64() / (BOOST + boost).to_u64()).to_u32()
-    if boosted(score, boost) < rank { score + 1 } else { score }
 }
 
 /// Not a word of the query.
@@ -37,7 +21,7 @@ priv const NONE: u64 = 99
 /// Bytes to remember a word of the query: its size and text.
 const MEMORY: u64 = 128
 
-/// What a search is for, and how records are compared.
+/// What a search is for.
 @derive(Copy)
 struct Request {
     query: [u8]
@@ -45,8 +29,6 @@ struct Request {
     whole: bool
     /// How much each field counts, out of `PERFECT`.
     weights: [u32]
-    /// For each record, how much it is preferred over others that are about as good, out of 255. Can be empty.
-    boosts: [u8]
     /// Records with a lower score are left out.
     least: u32
 }
@@ -337,27 +319,16 @@ priv fn rank(
             }
             score = score / total
             if score >= needed {
-                let boost = if number.to_u64() < request.boosts.len() { request.boosts[number.to_u64()].to_u32() } else { 0 }
-                // Of those that are as good the shortest, and then the first, are better.
-                let key = boosted(score, boost).to_u64() << 37 | (31 - std.num.min(length, 31)).to_u64() << 32
-                    | (0xffff_ffff - number).to_u64()
+                // Of those with the same score the shortest, and then the first, are better.
+                let key = score.to_u64() << 37 | (31 - std.num.min(length, 31)).to_u64() << 32 | (0xffff_ffff - number).to_u64()
                 kept = keep(mut best, kept, key)
-                if kept == best.len() {
-                    // Others may have the highest boost.
-                    let worst = (best[0] >> 37).to_u32()
-                    if !request.boosts.is_empty() { worst = (worst.to_u64() * BOOST.to_u64() / (BOOST + 255).to_u64()).to_u32() }
-                    needed = std.num.max(needed, worst)
-                }
+                if kept == best.len() { needed = std.num.max(needed, (best[0] >> 37).to_u32()) }
             }
         }
         number = number + 1
     }
     sort(mut best[0..kept])
-    for i in 0..kept {
-        let number = 0xffff_ffff - (best[i] & 0xffff_ffff)
-        let boost = if number < request.boosts.len() { request.boosts[number].to_u32() } else { 0 }
-        best[i] = unboosted((best[i] >> 37).to_u32(), boost).to_u64() << 32 | number
-    }
+    for i in 0..kept { best[i] = (best[i] >> 37) << 32 | 0xffff_ffff - (best[i] & 0xffff_ffff) }
     kept
 }
 

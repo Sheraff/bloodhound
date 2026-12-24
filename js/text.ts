@@ -8,11 +8,6 @@ export type Options<T> = {
 	limit?: number
 	/** The lowest score of a result, from 0 to 1: 0.2 if not given. */
 	threshold?: number
-	/**
-	 * How much an item is preferred over others that match about as well, from 0 to 1: how popular it is, or how recent. The scores
-	 * of matches stay the same, but one with a boost can be before others that have up to 4% more.
-	 */
-	boost?: (item: T) => number
 }
 
 /** The text of a list, which is all that a matcher needs of it. */
@@ -24,8 +19,6 @@ export type Source = {
 	weights: number[]
 	threshold: number
 	limit: number
-	/** For each record, out of 255. */
-	boosts?: Uint8Array
 }
 
 // As in the engine.
@@ -51,7 +44,7 @@ function read(value: unknown, path: readonly string[], at: number, text: string)
 	return text + (CONTROLS.test(string) ? string.replaceAll(CONTROLS_ALL, " ") : string) + VALUE_END
 }
 
-export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, threshold = 0.2, boost }: Options<T>): Source {
+export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, threshold = 0.2 }: Options<T>): Source {
 	if (!keys.length || keys.length > 255) throw new RangeError("There have to be between 1 and 255 keys")
 	if (!(limit > 0)) throw new RangeError("The limit has to be more than 0")
 	const fields = keys.map(field => {
@@ -60,7 +53,6 @@ export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, thresho
 		return { get: typeof key === "function" ? key : undefined, path: typeof key === "string" ? key.split(".").filter(Boolean) : [], weight }
 	})
 	const parts: string[] = []
-	const boosts: number[] = []
 	let part = ""
 	let count = 0
 	for (const item of list) {
@@ -71,8 +63,6 @@ export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, thresho
 		}
 		part += RECORD_END
 		count++
-		// Without a number, there is no boost.
-		if (boost) boosts.push(Math.round(Math.min(Math.max(boost(item) || 0, 0), 1) * 255))
 		if (part.length > 1 << 16) {
 			parts.push(part)
 			part = ""
@@ -85,7 +75,6 @@ export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, thresho
 		weights: fields.map(field => Math.round(field.weight * PERFECT)),
 		threshold: Math.max(1, Math.round(threshold * PERFECT)),
 		limit: Math.max(1, Math.min(Math.ceil(limit), count)),
-		boosts: boost && Uint8Array.from(boosts),
 	}
 }
 

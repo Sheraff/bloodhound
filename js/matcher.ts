@@ -149,10 +149,8 @@ export class Matcher {
 			return part
 		})
 		const weights = slice(memory, source.weights.length, 4)
-		const boosts = slice(memory, source.boosts?.length ?? 0)
-		if (source.boosts) memory.bytes(...boosts).set(source.boosts)
 		new Uint32Array(memory.exports.memory.buffer, ...weights).set(source.weights)
-		this.#fixed = [...parts, weights, boosts].flat()
+		this.#fixed = [...parts, weights].flat()
 		this.#words = parts[1]![1]
 		// Any text of the list fits as a whole, to find out that it is the same.
 		this.#query = slice(memory, Math.max(QUERY_BYTES, index.longestBytes))

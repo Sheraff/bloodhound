@@ -4,7 +4,7 @@ import MiniSearch from "minisearch"
 import { createMatcher, type Options } from "../js/index.ts"
 import { legacySearch, textbookDistance } from "./legacy/index.ts"
 
-type Item = { name: string, popularity?: number, artists?: { name: string }[], album?: { name: string } }
+type Item = { name: string, artists?: { name: string }[], album?: { name: string } }
 type Search = (query: string) => number[]
 type Engine = (items: Item[], keys: string[], size: number) => Search | Promise<Search>
 
@@ -15,10 +15,6 @@ const flat = (items: Item[], keys: string[]) => items.map(item => keys.map(key =
 export const engines: Record<string, Engine> = {
 	"bloodhound": async (items, keys, limit) => {
 		const matcher = await createMatcher<Item>(items, { keys, limit } as Options<Item>)
-		return query => matcher.search(query).map(match => match.index)
-	},
-	"bloodhound, popular first": async (items, keys, limit) => {
-		const matcher = await createMatcher<Item>(items, { keys, limit, boost: item => (item.popularity ?? 0) / 100 })
 		return query => matcher.search(query).map(match => match.index)
 	},
 	"current": (items, keys, size) => {

@@ -54,16 +54,16 @@ if (!isMainThread) {
 	const answers = names.map(engine => queries.map(async (queries, list) => {
 		const hash = createHash("sha256").update(JSON.stringify([code, engine, items, queries])).digest("hex").slice(0, 16)
 		const file = new URL(`./data/ranks-${hash}.json`, import.meta.url)
-		if (!engine.startsWith("bloodhound") && existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as number[]
+		if (engine !== "bloodhound" && existsSync(file)) return JSON.parse(readFileSync(file, "utf8")) as number[]
 		const parts: Promise<number[]>[] = []
-		const size = engine.startsWith("bloodhound") ? queries.length : 20
+		const size = engine === "bloodhound" ? queries.length : 20
 		for (let i = 0; i < queries.length; i += size) {
 			parts.push(new Promise(resolve => {
 				tasks.push({ id: finish.push(resolve) - 1, list, engine, queries: queries.slice(i, i + size), items })
 			}))
 		}
 		const ranks = (await Promise.all(parts)).flat()
-		if (!engine.startsWith("bloodhound")) writeFileSync(file, JSON.stringify(ranks))
+		if (engine !== "bloodhound") writeFileSync(file, JSON.stringify(ranks))
 		return ranks
 	}))
 

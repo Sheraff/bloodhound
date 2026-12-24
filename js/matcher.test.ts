@@ -90,27 +90,12 @@ test("the weight of a field is the score of the same text", async () => {
 	for (const weight of [-1, 1.1, NaN]) await assert.rejects(createMatcher(["a"], { keys: [{ key: "", weight }] }), RangeError)
 })
 
-test("a boost decides between matches that are about as good", async () => {
-	const items = [{ name: "Hello", plays: 1 }, { name: "Hello", plays: 100 }, { name: "Hello there", plays: 10 }, { name: "Hello there you", plays: 100 }]
-	const order = async (query: string, boost?: (item: (typeof items)[number]) => number) =>
-		(await createMatcher(items, { keys: ["name"], boost })).search(query)
-	const plain = await order("hello")
-	const boosted = await order("hello", item => item.plays / 100)
-	assert.deepEqual(plain.map(match => match.index), [0, 1, 2, 3])
-	assert.deepEqual(boosted.map(match => match.index), [1, 0, 3, 2])
-	// It is not part of the score.
-	for (const { index, score } of boosted) assert.equal(score, plain.find(match => match.index === index)!.score)
-	// Nothing gets before the same text.
-	assert.equal((await order("hello there", item => item.plays === 10 ? 0 : 1))[0]!.index, 2)
-	assert.deepEqual((await order("hello", () => NaN)).map(match => match.index), [0, 1, 2, 3])
-})
-
 test("a limit does not change what is best", async () => {
 	const rand = random(7)
 	const words = ["a", "a", "the", "the", "me", "them", "love", "lover", "clover", "low", "slowly", "x", "axe", "&"]
 	const some = (most: number) => Array.from({ length: 1 + Math.floor(rand() * most) }, () => words[Math.floor(rand() * words.length)]).join(" ")
-	const items = Array.from({ length: 8000 }, () => ({ a: some(4), b: some(6), boost: rand() ** 3 }))
-	const options: Options<(typeof items)[number]> = { keys: [{ key: "a", weight: 0.8 }, "b"], boost: item => item.boost, threshold: 0.3 }
+	const items = Array.from({ length: 8000 }, () => ({ a: some(4), b: some(6) }))
+	const options: Options<(typeof items)[number]> = { keys: [{ key: "a", weight: 0.8 }, "b"], threshold: 0.3 }
 	const all = await createMatcher(items, { ...options, limit: Infinity })
 	const few = await createMatcher(items, { ...options, limit: 5 })
 	for (let i = 0; i < 40; i++) {

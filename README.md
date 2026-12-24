@@ -30,13 +30,9 @@ input.addEventListener("input", async () => {
 | `keys` | Paths, which can go through arrays, or functions that return text. `{ key, weight }` makes a field count less, with a weight from 0 to 1. Not needed for a list of strings |
 | `limit` | The most results, 12 by default |
 | `threshold` | The lowest score of a result, 0.2 by default |
-| `boost` | A function that returns how much an item is preferred, from 0 to 1, such as how popular or recent it is |
 
 A score is 1 if a field is the same as the query, apart from case, accents and punctuation, however long it is. Anything else has
 less. The weight of a field limits its score: the same text in one with a weight of 0.6 has 0.6. Weights have six decimals.
-
-A boost decides between items that match about as well, and is not part of the score. It counts for 4% at most, which is not
-enough to get before a field that is the same as the query. `boost: track => track.playcount / most` is a good start.
 
 If the worker cannot start or crashes, searches are rejected. A new matcher gets a new worker.
 
@@ -51,7 +47,6 @@ queries in lists of 10,000 items, in %. They were not used for tuning.
 | | Tracks | Albums | Artists |
 |---|---|---|---|
 | **Bloodhound** | **95** / 99.6 | **80** / 97.1 | **90.4** / 99.6 |
-| With `boost` for popularity | 96.3 / 99.6 | 80.7 / 97.5 | 91.1 / 98.9 |
 | Before (longest common substring, then edit distance) | 72.1 / 90.6 | 57.1 / 81.8 | 82.5 / 98.2 |
 | Fuse.js 7.5 | 57.1 / 84.2 | 67.5 / 90.7 | 85 / 97.5 |
 | Fuse.js 7.5, extended search | 85.2 / 96.5 | 70 / 90.7 | 80.7 / 96.8 |
@@ -60,7 +55,7 @@ queries in lists of 10,000 items, in %. They were not used for tuning.
 
 The queries are synthetic, and written by the author of the thing they measure. Many have more than one right answer, such as
 two artists with a track of the same name, so nothing can get to 100%. The others were used with few changes to their defaults
-(`bench/engines.ts`) and may do better with more. The queries are mostly for popular items, which helps a boost for those.
+(`bench/engines.ts`) and may do better with more.
 
 What is left is mostly not known from the query: a single word of an album's name has that album first in 30%, and in the first
 12 in 83%. `pnpm quality` shows all kinds.
