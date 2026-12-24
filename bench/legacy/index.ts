@@ -37,7 +37,7 @@ export function legacySearch(names: string[], rawInput: string, size: number, di
 		.map(item => item.id)
 }
 
-/** Damerau-Levenshtein as published. The copy in the app reads the wrong cells when the target is the longer string. */
+/** Damerau-Levenshtein as published. The app has a copy of damlev, where rows overlap when the target is the longer string. */
 export function textbookDistance(a: string, b: string): number {
 	const width = b.length + 2
 	const inf = a.length + b.length
