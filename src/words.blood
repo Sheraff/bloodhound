@@ -198,3 +198,26 @@ fn count_words(query: [u8]) -> u64 {
     }
     count
 }
+
+/// Writes only the words of a query, with a space after each, which means the same. Returns how many bytes that is, and whether
+/// all of it did fit.
+@overflow(wrap)
+fn normalize(query: [u8], mut out: [u8]) -> (u64, bool) {
+    let words = Words {}
+    let at = 0u64
+    loop {
+        match words.next(query) {
+            .Word => {
+                if at + words.len + 1 > out.len() { return (at, false) }
+                for b in words.view_of() {
+                    out[at] = b
+                    at = at + 1
+                }
+                out[at] = ' '
+                at = at + 1
+            },
+            .End => { return (at, true) },
+            _ => {},
+        }
+    }
+}

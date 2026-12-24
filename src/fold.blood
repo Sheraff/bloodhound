@@ -6,12 +6,12 @@ priv const LATIN: [u8; 400] = b"aaaaaa.ceeeeiiii.nooooo..uuuuy..aaaaaa.ceeeeiiii
 /// The same from U+1E00 on.
 priv const LATIN_MORE: [u8; 256] = b"aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiiikkkkkkllllllllmmmmmmnnnnnnnnoooooooopppprrrrrrrrssssssssssttttttttuuuuuuuuuuvvvvwwwwwwwwwwxxxxyyzzzzzzhtwyas....aaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyy......"
 
-/// Adds text without diacritics and in lower case.
+/// Adds text without diacritics and in lower case. What separates values and records is replaced, but not what separates fields.
 fn fold(text: [u8], mut out: Vec<u8>) {
     let at = 0u64
     while at < text.len() {
         if text[at] < 0x80 {
-            out.push(text[at])
+            out.push(if text[at] == VALUE_END || text[at] == RECORD_END { ' ' } else { text[at] })
             at = at + 1
             continue
         }

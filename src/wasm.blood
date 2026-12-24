@@ -26,6 +26,14 @@ pub fn build(
     1
 }
 
+/// Writes only the words of a query, and how many bytes that is to `size`. Returns 0 if not all of it did fit. See `normalize`.
+@export("bh_normalize")
+pub fn normalize(query: [u8], mut out: [u8], mut size: [u32]) -> u32 {
+    let (bytes, whole) = bloodhound.normalize(query, mut out)
+    size[0] = bytes.to_u32()
+    if whole { 1 } else { 0 }
+}
+
 /// Returns how many words of a query `bh_search` needs room for.
 @export("bh_count_words")
 pub fn count_words(query: [u8]) -> u32 { bloodhound.count_words(query).to_u32() }

@@ -151,3 +151,12 @@ test "a word is only good for one of several that are the same" {
     assert ranking(["Go Go Live", "Go Go Go Tonight Live"], "go go go live")[0] == "Go Go Go Tonight Live"
     assert ranking(["Queen\u{1f}Prince", "Prince and the Queen\u{1f}Queen"], "queen queen")[0] == "Prince and the Queen\u{1f}Queen"
 }
+
+test "control characters do not make more records" {
+    let items = ["alpha\u{1e}beta", "gamma", "del\u{1d}ta", "\u{1e}\u{1e}", "last"]
+    let list = List.new(items)
+    for (query, index) in [("gamma", 1u64), ("last", 4), ("alpha beta", 0), ("alpha\u{1e}beta", 0), ("alpha\u{1f}beta", 0), ("del ta", 2)] {
+        let first = list.search(query, 5)[0]
+        assert first.index == index && first.score == PERFECT.to_u64()
+    }
+}

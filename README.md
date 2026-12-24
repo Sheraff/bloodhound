@@ -2,7 +2,7 @@
 
 Search for lists of short texts, such as the tracks, artists and albums of a music library. It forgives typos, missing accents,
 missing spaces, and words in any order. The engine is written in [Blood](https://blood-lang.org) and is 12 kB of WebAssembly
-(compressed); with the JavaScript around it, it is 19 kB.
+(compressed); with the JavaScript around it, it is 20 kB.
 
 ```ts
 import { createMatcher } from "@sheraff/bloodhound"
@@ -34,7 +34,7 @@ input.addEventListener("input", async () => {
 A score is 1 if a field is the same as the query, apart from case, accents and punctuation, however long it is. Anything else has
 less. The weight of a field limits its score: the same text in one with a weight of 0.6 has 0.6. Weights have six decimals.
 
-If the worker cannot start or crashes, searches are rejected. A new matcher gets a new worker.
+If the worker cannot start or crashes, all searches are rejected. A new matcher gets a new worker.
 
 A list cannot be changed, only made again. Browsers need WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4.
 

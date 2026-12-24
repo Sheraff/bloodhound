@@ -50,7 +50,7 @@ fn letters_of(word: [u8]) -> u32 {
     set
 }
 
-/// How much of each part of an index is written, and the most words and bytes that a value has.
+/// How much of each part of an index is written, and the most words that a value has, and bytes if `normalize` writes it.
 @derive(Copy, Eq)
 struct Built { words: u64 = 0, text: u64 = 0, records: u64 = 0, longest: u64 = 0, longest_bytes: u64 = 0 }
 
@@ -79,18 +79,19 @@ fn build(
     let field = 0u64
     let named = false
     let mark = RECORD
-    // The words of this value, and where it starts.
+    // The words of this value, and their bytes.
     let length = 0u64
-    let start = 0u64
+    let bytes = 0u64
     loop {
         let found = words.next(src)
         if found == .Word {
             length = length + 1
+            bytes = bytes + words.len + 1
         } else if found != .End {
             done.longest = std.num.max(done.longest, length)
-            done.longest_bytes = std.num.max(done.longest_bytes, words.at - 1 - start)
+            done.longest_bytes = std.num.max(done.longest_bytes, bytes)
             length = 0
-            start = words.at
+            bytes = 0
         }
         match found {
             .Word => {

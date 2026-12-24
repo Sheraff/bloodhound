@@ -67,6 +67,7 @@ priv fn List.attempt(items: [str], slots: u64) -> Option<List> {
 pub fn List.search(list: List, query: str, limit: u64) -> Vec<Match> {
     let folded: Vec<u8> = []
     fold(query, mut folded)
+    for b in mut folded { if b == FIELD_END { b = ' ' } }
     let count = list.sizes.len()
     let index = Index { text: list.text, sizes: list.sizes, letters: list.letters, records: list.records }
     let tokens = count_words(folded)

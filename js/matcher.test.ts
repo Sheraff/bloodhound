@@ -275,3 +275,69 @@ test("a worker that fails", async () => {
 	c.close()
 	assert.equal(workers[1]!.done, true)
 })
+
+test("a search that fails in the worker", async () => {
+	const answers: any[] = []
+	let wake = () => {}
+	const self = { postMessage(data: unknown) { answers.push(data); wake() }, onmessage: (_: { data: unknown }) => {} }
+	Object.assign(globalThis, { self })
+	await import("./worker.ts")
+	const { extract } = await import("./text.ts")
+	const ask = (data: object) => new Promise<any>(resolve => {
+		wake = () => resolve(answers.at(-1))
+		self.onmessage({ data })
+	})
+	self.onmessage({ data: { type: "list", id: 1, source: extract(songs, options) } })
+	assert.equal((await ask({ type: "search", id: 1, search: 1, query: "creep" })).matches[0].index, 2)
+
+	// Each word of a query needs some memory the first time. These need more than there is.
+	const { grow } = WebAssembly.Memory.prototype
+	const query = "one two three four five six seven eight nine ten eleven twelve radiohead creep"
+	const big = extract(Array.from({ length: 20000 }, (_, i) => `radiohead creep ${i}`), {})
+	self.onmessage({ data: { type: "list", id: 2, source: big } })
+	assert.equal((await ask({ type: "search", id: 2, search: 1, query: "creep 7" })).matches[0].index, 7)
+	WebAssembly.Memory.prototype.grow = () => { throw new RangeError("out of memory") }
+	try {
+		for (const search of [2, 3]) {
+			const failed = await ask({ type: "search", id: 2, search, query })
+			assert.equal(failed.search, search)
+			assert.match(failed.error, /out of memory/)
+		}
+	} finally {
+		WebAssembly.Memory.prototype.grow = grow
+	}
+	// With memory again, everything is as if nothing had happened.
+	const fresh = await createMatcher(Array.from({ length: 20000 }, (_, i) => `radiohead creep ${i}`))
+	assert.deepEqual((await ask({ type: "search", id: 2, search: 4, query })).matches, fresh.search(query))
+})
+
+test("memory that there was not enough of is not counted", async () => {
+	const items = Array.from({ length: 20000 }, (_, i) => `radiohead creep ${i}`)
+	const query = "one two three four five six seven eight nine ten eleven twelve radiohead creep"
+	const [matcher, fresh] = [await createMatcher(items), await createMatcher(items)]
+	const { grow } = WebAssembly.Memory.prototype
+	WebAssembly.Memory.prototype.grow = () => { throw new RangeError("out of memory") }
+	try {
+		for (let i = 0; i < 5; i++) assert.throws(() => matcher.search(query), /out of memory/)
+	} finally {
+		WebAssembly.Memory.prototype.grow = grow
+	}
+	assert.deepEqual(matcher.search(query), fresh.search(query))
+	assert.equal(matcher.size, fresh.size)
+})
+
+test("what does not count in a query can be of any length", async () => {
+	const long = Array.from({ length: 400 }, (_, i) => `ab${i}`).join(" ")
+	const amps = "a&b".repeat(900)
+	const items = [long, amps, "x".repeat(2399), "+ -", "creep"]
+	const matcher = await createMatcher(items)
+	for (const [i, item] of items.entries()) {
+		for (const query of [item, `${item} `, ` ${item}`, " ".repeat(5000) + item, `${item}${" -".repeat(9000)} `, item.replaceAll(" ", "  ,  ")]) {
+			// Where there is nothing but punctuation, it does count.
+			if (item === "+ -" && /- -|,/.test(query)) continue
+			const [first] = matcher.search(query)
+			assert.deepEqual([first?.index, first?.score], [i, 1], `${i}: ${query.length} characters`)
+		}
+		assert.ok(!matcher.search(`${item}${" ".repeat(5000)}more`).some(match => match.score === 1))
+	}
+})

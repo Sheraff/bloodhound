@@ -11,6 +11,7 @@ export type Match = {
 type Exports = {
 	memory: WebAssembly.Memory
 	bh_build(...slices: number[]): number
+	bh_normalize(...slices: number[]): number
 	bh_count_words(...query: Slice): number
 	bh_search(...slices: number[]): number
 }
@@ -52,9 +53,11 @@ class Memory {
 	/** The address of zeroed memory for a number of bytes, right after what was taken before. */
 	take(bytes: number): number {
 		const at = this.#end
-		this.#end += Math.ceil(bytes / 8) * 8
-		const missing = this.#end - this.size
+		const end = at + Math.ceil(bytes / 8) * 8
+		const missing = end - this.size
 		if (missing > 0) this.exports.memory.grow(Math.ceil(missing / PAGE))
+		// Only now, as there may not be that much.
+		this.#end = end
 		return at
 	}
 
@@ -112,6 +115,7 @@ function build(work: Memory, parts: string[], slots: number, room: number): Inde
 
 /** Searches a list, without keeping it. */
 export class Matcher {
+	#module: WebAssembly.Module
 	#memory: Memory
 	/** Everything that does not change between searches, in the order of the engine's parameters. */
 	#fixed: number[]
@@ -128,6 +132,7 @@ export class Matcher {
 	#threshold: number
 
 	constructor(module: WebAssembly.Module, source: Source) {
+		this.#module = module
 		// Most lists have few different words. If this one has more, it needs another try with more room.
 		let slots = 4096
 		while (slots < source.parts.reduce((sum, part) => sum + part.length, 0) / 48) slots *= 2
@@ -152,7 +157,7 @@ export class Matcher {
 		new Uint32Array(memory.exports.memory.buffer, ...weights).set(source.weights)
 		this.#fixed = [...parts, weights].flat()
 		this.#words = parts[1]![1]
-		// Any text of the list fits as a whole, to find out that it is the same.
+		// The words of any text of the list fit, to find out that it is the same.
 		this.#query = slice(memory, Math.max(QUERY_BYTES, index.longestBytes))
 		this.#state = [...slice(memory, MAX_TOKENS * TOKEN_BYTES), ...slice(memory, MAX_TOKENS * TOKEN_JOINS, 8)]
 		this.#rest = slice(memory, Math.max(0, index.longest - MAX_TOKENS), 4)
@@ -166,18 +171,33 @@ export class Matcher {
 		return this.#memory.size
 	}
 
+	/** Puts a query in memory. If there is no room for all of it, only its words go there, and if those do not fit, the first ones. */
+	#write(folded: string): [...Slice, whole: boolean] {
+		const [at, room] = this.#query
+		const { read, written } = encoder.encodeInto(folded, this.#memory.bytes(at, room))
+		if (read === folded.length) return [at, written, true]
+		// This is rare, so the memory for it is not kept.
+		const work = new Memory(this.#module)
+		const size = slice(work, 1, 4)
+		const out = slice(work, room)
+		const text = slice(work, folded.length * 3)
+		const all = encoder.encodeInto(folded, work.bytes(...text)).written
+		const whole = work.exports.bh_normalize(text[0], all, ...out, ...size) !== 0
+		const [bytes] = new Uint32Array(work.exports.memory.buffer, ...size)
+		this.#memory.bytes(at, room).set(work.bytes(out[0], bytes!))
+		return [at, bytes!, whole]
+	}
+
 	/** The best matches, the best first. */
 	search(query: string): Match[] {
-		const folded = foldQuery(query)
-		const { read, written } = encoder.encodeInto(folded, this.#memory.bytes(...this.#query))
-		const [at] = this.#query
+		const [at, written, whole] = this.#write(foldQuery(query))
 		const words = this.#memory.exports.bh_count_words(at, written)
 		if (words > this.#room) {
 			this.#memory.take((words - this.#room) * this.#words * 2)
 			this.#room = words
 		}
 		const found = this.#memory.exports.bh_search(
-			...this.#fixed, at, written, read === folded.length ? 1 : 0, this.#threshold,
+			...this.#fixed, at, written, whole ? 1 : 0, this.#threshold,
 			...this.#state, this.#grades, this.#room * this.#words, ...this.#rest, ...this.#best,
 		)
 		// Each result is a number of 64 bits, with the place in the low half and the score in the high one.
