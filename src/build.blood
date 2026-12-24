@@ -50,29 +50,36 @@ fn letters_of(word: [u8]) -> u32 {
     set
 }
 
-/// The sizes of the parts of an index.
+/// How much of each part of an index is written.
 @derive(Copy, Eq)
-struct Built { words: u64, text: u64, records: u64, count: u64 }
+struct Built { words: u64, text: u64, records: u64 }
 
-/// Reads records whose values end in `VALUE_END`, `FIELD_END` or `RECORD_END`, and writes the parts of an index.
+/// The most entries of `records` that a number of bytes can take: a word has at least one, and two entries at most. There is
+/// one more for each value, but those have an end as well.
+@inline
+@overflow(wrap)
+fn entries_of(bytes: u64) -> u64 { bytes * 2 + 2 }
+
+/// Reads records whose values end in `VALUE_END`, `FIELD_END` or `RECORD_END`, and adds them to what is `done`.
 ///
-/// `table` and `starts` are only needed in the meantime. `table` has to be zeroed, and its size a power of two. If any of
-/// the slices is too small there is no result, and the caller has to start again with larger ones.
+/// This can be called for some records at a time, all of them whole, with the same slices except for `src`. `table` and
+/// `starts` are only needed in the meantime. `table` has to be zeroed at first, and its size is a power of two. `records`
+/// needs room for `entries_of` more. If there is not enough room for the words there is no result, and the caller has to
+/// start again with larger slices.
 @overflow(wrap)
 fn build(
-    src: [u8], mut text: [u8], mut sizes: [u8], mut letters: [u32], mut records: [u16], mut table: [u32], mut starts: [u32],
+    src: [u8], move done: Built, mut text: [u8], mut sizes: [u8], mut letters: [u32], mut records: [u16], mut table: [u32],
+    mut starts: [u32],
 ) -> Option<Built> {
     let words = Words {}
-    let done = Built { words: 0, text: 0, records: 0, count: 0 }
+    if records.len() < done.records + entries_of(src.len()) { return .None }
     let slots = (table.len() - 1).to_u32()
     // The table finds nothing quickly when it is full.
-    let most = std.num.min(table.len() / 4 * 3, std.num.min(sizes.len(), std.num.min(letters.len(), starts.len())))
+    let most = std.num.min(table.len() / 4 * 3, std.num.min(sizes.len(), std.num.min(letters.len(), starts.len()))) / BLOCK * BLOCK
     let field = 0u64
     let named = false
     let mark = RECORD
     loop {
-        // A word can take two entries, and be the first of its value.
-        if done.records + 3 > records.len() { return .None }
         match words.next(src) {
             .Word => {
                 let word = words.view_of()
@@ -123,16 +130,15 @@ fn build(
                     done.records = done.records + 1
                 }
                 mark = RECORD
-                done.count = done.count + 1
             },
-            .End => {
-                // Empty words, so that they can be read in blocks.
-                done.words = (done.words + BLOCK - 1) / BLOCK * BLOCK
-                return if done.words <= std.num.min(sizes.len(), letters.len()) { .Some(done) } else { .None }
-            },
+            .End => { return .Some(done) },
         }
     }
 }
+
+/// The number of words of an index, with empty ones at the end to have whole blocks. There is always room for them.
+@inline
+fn padded(words: u64) -> u64 { (words + BLOCK - 1) / BLOCK * BLOCK }
 
 @inline
 @overflow(wrap)

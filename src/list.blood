@@ -18,34 +18,47 @@ pub struct Match {
 }
 
 /// The lowest score that `List.search` returns: a fifth of the best.
-priv const LEAST: u32 = 7645
+priv const LEAST: u32 = PERFECT / 5
+
+/// The bytes of text to index at a time.
+priv const PART: u64 = 65536
 
 /// Items can have several fields, with `\u{1f}` between them.
 pub fn List.new(items: [str]) -> List {
-    let source: Vec<u8> = []
-    for item in items {
-        fold(item, mut source)
-        source.push(RECORD_END)
-    }
     let slots = 4096u64
-    while slots < source.len() / 32 { slots = slots * 2 }
     loop {
-        let words = slots / 4 * 3
-        let text = std.Vec.filled<u8>(words * 10, 0)
-        let sizes = std.Vec.filled<u8>(words, 0)
-        let letters = std.Vec.filled<u32>(words, 0)
-        let records = std.Vec.filled<u16>(source.len() / 2 + items.len() * 2 + words, 0)
-        let table = std.Vec.filled<u32>(slots, 0)
-        let starts = std.Vec.filled<u32>(words, 0)
-        if build(source, mut text, mut sizes, mut letters, mut records, mut table, mut starts) is .Some(b) {
-            break List {
-                text: text[0..b.text].to_vec(), sizes: sizes[0..b.words].to_vec(), letters: letters[0..b.words].to_vec()
-                records: records[0..b.records].to_vec()
-            }
+        match List.attempt(items, slots) {
+            .Some(list) => { break list },
+            .None => { slots = slots * 2; continue },
         }
-        slots = slots * 2
-        continue
     }
+}
+
+/// Makes an index if its words fit in three quarters of `slots`.
+priv fn List.attempt(items: [str], slots: u64) -> Option<List> {
+    let words = slots / 4 * 3
+    let text = std.Vec.filled<u8>(words * 10, 0)
+    let sizes = std.Vec.filled<u8>(words, 0)
+    let letters = std.Vec.filled<u32>(words, 0)
+    let records: Vec<u16> = []
+    let table = std.Vec.filled<u32>(slots, 0)
+    let starts = std.Vec.filled<u32>(words, 0)
+    let done = Built { words: 0, text: 0, records: 0 }
+    let source: Vec<u8> = []
+    for i in 0..items.len() {
+        fold(items[i], mut source)
+        source.push(RECORD_END)
+        if source.len() < PART && i + 1 < items.len() { continue }
+        while records.len() < done.records + entries_of(source.len()) { records.push(0) }
+        let .Some(more) = build(source, done, mut text, mut sizes, mut letters, mut records, mut table, mut starts) else { return .None }
+        done = more
+        source.clear()
+    }
+    let count = padded(done.words)
+    .Some(List {
+        text: text[0..done.text].to_vec(), sizes: sizes[0..count].to_vec(), letters: letters[0..count].to_vec()
+        records: records[0..done.records].to_vec()
+    })
 }
 
 /// The best matches, the best first.
@@ -54,15 +67,7 @@ pub fn List.search(list: List, query: str, limit: u64) -> Vec<Match> {
     fold(query, mut folded)
     let count = list.sizes.len()
     let index = Index { text: list.text, sizes: list.sizes, letters: list.letters, records: list.records }
-    let tokens = 0u64
-    let words = Words {}
-    loop {
-        match words.next(folded) {
-            .Word => { tokens = std.num.min(tokens + 1, MAX_TOKENS) },
-            .End => { break },
-            _ => {},
-        }
-    }
+    let tokens = count_words(folded)
     let memory = std.Vec.filled<u8>(MAX_TOKENS * MEMORY, 0)
     let joins = std.Vec.filled<u64>(MAX_TOKENS * MAX_JOINS * JOIN, 0)
     let grades = std.Vec.filled<u16>(tokens * count, 0)

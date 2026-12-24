@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { Worker as Thread } from "node:worker_threads"
+import { random } from "../bench/corpus.ts"
 import { createMatcher, type Options } from "./index.ts"
+import { fold as foldForeign } from "./text.ts"
+
+const fold = (text: string) => foldForeign(text).toLowerCase().replace(/[^a-z ]/g, "")
 
 const songs = [
 	{ name: "High and Dry", artists: [{ name: "Radiohead" }], album: { name: "The Bends" } },
@@ -32,6 +36,57 @@ test("scores go down, from 1", async () => {
 	assert.deepEqual(matcher.search("xyz"), [])
 	assert.deepEqual(matcher.search(""), [])
 	assert.deepEqual(matcher.search(" ♥ "), [])
+})
+
+test("the score is 1 if a field is the same as the query, and only then", async () => {
+	const score = async (item: string, query: string) => (await createMatcher([item])).search(query)[0]?.score ?? 0
+	for (const text of ["creep", "AC/DC", "Go Go Go", "Simon & Garfunkel", "!!!", "宇多田ヒカル", "a b c d e f g h i j k l m n o p"]) {
+		assert.equal(await score(text, text), 1, text)
+	}
+	assert.equal(await score("Beyoncé", "BEYONCE"), 1)
+	for (const [item, query] of [
+		["creeps", "creep"], ["creep", "crep"], ["creep live", "creep"], ["creep", "creep live"], ["Bang Bang Bang Bang", "bang bang"],
+		["Bang Bang", "bang bang bang"], ["b a", "a b"], ["a b c d e f g h i j k l m n o p", "a b c d e f g h i j k l m n o p q"],
+	] as const) {
+		const less = await score(item, query)
+		assert.ok(less > 0.2 && less < 0.97, `${query} in ${item}: ${less}`)
+	}
+	const matcher = await createMatcher(songs, { ...options, threshold: 1 })
+	assert.deepEqual(matcher.search("creep").map(match => match.index), [2, 1])
+	assert.deepEqual(matcher.search("cree"), [])
+	const weighted = await createMatcher(songs, { keys: [{ key: "name", weight: 0.6 }] })
+	assert.ok(Math.abs(weighted.search("creep")[0]!.score - 0.6) < 0.001)
+})
+
+test("each word of a query needs one of its own", async () => {
+	for (const [query, ...items] of [
+		["go go go", "Go Go", "Go", "Go Go Go", "Go Go Go Go"], ["la la land", "La Land", "Land", "La La Land"],
+		["run run run", "Run Run", "Run Rufus Run", "Run Run Run"], ["bang bang", "Bang", "Bang Bang Bang Bang", "Bang Bang"],
+		["new york new york", "New York", "York New", "New York, New York"],
+	]) {
+		assert.equal((await createMatcher(items)).search(query!)[0]!.index, items.findIndex(item => fold(item) === query), query)
+	}
+	// Those can also be in other fields.
+	const items = [["Aces High", "Iron Maiden", "Powerslave"], ["Iron Maiden", "Iron Maiden", "Iron Maiden"], ["Prowler", "Iron Maiden", "Iron Maiden"]]
+	const keys = [1, 0.9, 0.7].map((weight, i) => ({ key: (item: string[]) => item[i], weight }))
+	const matcher = await createMatcher(items, { keys })
+	assert.deepEqual(matcher.search("iron maiden iron maiden").map(match => match.index), [1, 2, 0])
+})
+
+test("searches do not depend on earlier ones", async () => {
+	const long = "x".repeat(116)
+	const pieces = [
+		"alpha", "beta", "a", "&", "゠", "﹘", "\u0e5a", "ⅷ", "①", "\ue000", "💿", " ", " ", "-", "'", "´", "$", "!", "\x1d", "\x1f", "\0", "\ud800", "é",
+		"宇多田", "ﷺ", long, `${long}y`,
+	]
+	const rand = random(4)
+	const text = (most: number) => Array.from({ length: 1 + rand() * most }, () => pieces[Math.floor(rand() * pieces.length)]).join("")
+	const items = Array.from({ length: 300 }, () => text(6))
+	const used = await createMatcher(items)
+	for (let i = 0; i < 300; i++) {
+		const query = text(i % 2 ? 4 : 30)
+		assert.deepEqual(used.search(query), (await createMatcher(items)).search(query), JSON.stringify(query))
+	}
 })
 
 test("weights", async () => {
@@ -114,4 +169,28 @@ test("in a worker", async t => {
 	assert.equal((await words.search("alpha"))?.[0]?.index, 0)
 	words.close()
 	assert.equal(threads.size, 0)
+})
+
+test("an answer that comes after a newer search is not used", async () => {
+	const sent: { type: string, id: number, search: number }[] = []
+	let worker: { onmessage?: (event: { data: unknown }) => void } = {}
+	Object.assign(globalThis, {
+		Worker: class {
+			onmessage?: (event: { data: unknown }) => void
+			constructor() { worker = this }
+			postMessage(data: (typeof sent)[number]) { sent.push(data) }
+			terminate() {}
+		},
+	})
+	const { createWorkerMatcher } = await import("./client.ts")
+	const matcher = createWorkerMatcher(["alpha", "beta"])
+	const older = matcher.search("a")
+	const newer = matcher.search("al")
+	const [first, second] = sent.filter(message => message.type === "search")
+	const answer = (to: typeof first, index: number) => worker.onmessage!({ data: { ...to, matches: [{ index, score: 1 }] } })
+	answer(first, 1)
+	answer(second, 0)
+	assert.equal(await older, undefined)
+	assert.equal((await newer)?.[0]?.index, 0)
+	matcher.close()
 })

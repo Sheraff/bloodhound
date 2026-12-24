@@ -3,26 +3,32 @@
 /// Slices are a pointer and a number of elements.
 namespace bloodhound.wasm
 
-/// Writes the parts of an index, and the number of words, bytes of text, entries of records, and records to `built`.
-/// Returns 0 if any of the slices is too small. See `build`.
+/// Adds records to the parts of an index. `done` has the number of words, bytes of text, and entries of records so far.
+/// Returns 0 if there is not enough room for the words. See `build`.
 @export("bh_build")
 pub fn build(
-    src: [u8], mut text: [u8], mut sizes: [u8], mut letters: [u32], mut records: [u16], mut table: [u32], mut starts: [u32],
-    mut built: [u32],
+    src: [u8], mut done: [u32], mut text: [u8], mut sizes: [u8], mut letters: [u32], mut records: [u16], mut table: [u32],
+    mut starts: [u32],
 ) -> u32 {
-    let .Some(b) = bloodhound.build(src, mut text, mut sizes, mut letters, mut records, mut table, mut starts) else { return 0 }
-    built[0] = b.words.to_u32()
-    built[1] = b.text.to_u32()
-    built[2] = b.records.to_u32()
-    built[3] = b.count.to_u32()
+    let before = bloodhound.Built { words: done[0].to_u64(), text: done[1].to_u64(), records: done[2].to_u64() }
+    let .Some(b) = bloodhound.build(
+        src, before, mut text, mut sizes, mut letters, mut records, mut table, mut starts,
+    ) else { return 0 }
+    done[0] = b.words.to_u32()
+    done[1] = b.text.to_u32()
+    done[2] = b.records.to_u32()
     1
 }
+
+/// Returns how many words of a query `bh_search` needs room for.
+@export("bh_count_words")
+pub fn count_words(query: [u8]) -> u32 { bloodhound.count_words(query).to_u32() }
 
 /// Returns how many records were found. See `search`.
 @export("bh_search")
 pub fn search(
-    text: [u8], sizes: [u8], letters: [u32], records: [u16], weights: [u8], query: [u8], least: u32, mut memory: [u8], mut joins: [u64],
-    mut grades: [u16], mut best: [u64],
+    text: [u8], sizes: [u8], letters: [u32], records: [u16], weights: [u8], query: [u8], least: u32, mut memory: [u8],
+    mut joins: [u64], mut grades: [u16], mut best: [u64],
 ) -> u32 {
     let index = bloodhound.Index { text, sizes, letters, records }
     bloodhound.search(index, weights, query, least, mut memory, mut joins, mut grades, mut best).to_u32()

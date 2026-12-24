@@ -11,6 +11,7 @@ export type Match = {
 type Exports = {
 	memory: WebAssembly.Memory
 	bh_build(...slices: number[]): number
+	bh_count_words(...query: Slice): number
 	bh_search(...slices: number[]): number
 }
 
@@ -18,7 +19,9 @@ type Exports = {
 const MAX_TOKENS = 16
 const TOKEN_BYTES = 128
 const TOKEN_JOINS = 64 * 3
-const PERFECT = 38224
+const PERFECT = 39843
+/** Words come in blocks. */
+const BLOCK = 16
 
 const PAGE = 65536
 /** Enough for 16 long words. */
@@ -43,11 +46,6 @@ class Memory {
 		this.#end = this.size
 	}
 
-	/** Where the next part starts. */
-	get end(): number {
-		return this.#end
-	}
-
 	get size(): number {
 		return this.exports.memory.buffer.byteLength
 	}
@@ -55,7 +53,7 @@ class Memory {
 	/** The address of zeroed memory for a number of bytes, right after what was taken before. */
 	take(bytes: number): number {
 		const at = this.#end
-		this.#end += Math.max(0, Math.ceil(bytes / 8) * 8)
+		this.#end += Math.ceil(bytes / 8) * 8
 		const missing = this.#end - this.size
 		if (missing > 0) this.exports.memory.grow(Math.ceil(missing / PAGE))
 		return at
@@ -76,33 +74,37 @@ const slice = (memory: Memory, length: number, size = 1): Slice => [memory.take(
 /** The parts of an index, with the size of their elements. */
 type Index = [part: Slice, size: number][]
 
-function build(work: Memory, { parts, count }: Source): Index {
-	const source = work.take(0)
-	let bytes = 0
+/**
+ * Makes an index in memory that is only for this, a part of the text at a time. Nothing is returned if there is not enough room:
+ * for the words, of which there can be three quarters of `slots`, or for the text of a part.
+ */
+function build(work: Memory, parts: string[], slots: number, room: number): Index | undefined {
+	const words = slots / 4 * 3
+	const source = work.take(room)
+	const done = slice(work, 3, 4)
+	const text = slice(work, words * 10)
+	const sizes = slice(work, words)
+	const letters = slice(work, words, 4)
+	const table = slice(work, slots, 4)
+	const starts = slice(work, words, 4)
+	// Last in memory, to grow with each part.
+	const records = work.take(0)
+	let entries = 0
 	for (const part of parts) {
 		const folded = fold(part)
-		// A unit of UTF-16 takes at most three bytes in UTF-8. What is left over is used by the next part.
-		work.take(folded.length * 3 - (work.end - source - bytes))
-		bytes += encoder.encodeInto(folded, work.bytes(source + bytes, folded.length * 3)).written
-	}
-
-	const built = slice(work, 4, 4)
-	// Most lists have few different words. If this one has more, it needs another try with more room.
-	let slots = 4096
-	while (slots < bytes / 32) slots *= 2
-	for (;; slots *= 2) {
-		const words = slots / 4 * 3
-		const text = slice(work, words * 10)
-		const sizes = slice(work, words)
-		const letters = slice(work, words, 4)
-		const records = slice(work, Math.ceil(bytes / 2) + count * 2 + words, 2)
-		const table = slice(work, slots, 4)
-		const starts = slice(work, words, 4)
-		if (work.exports.bh_build(source, bytes, ...text, ...sizes, ...letters, ...records, ...table, ...starts, ...built)) {
-			const [words, textBytes, entries] = new Uint32Array(work.exports.memory.buffer, ...built)
-			return [[[text[0], textBytes!], 1], [[sizes[0], words!], 1], [[letters[0], words!], 4], [[records[0], entries!], 2]]
+		const { read, written } = encoder.encodeInto(folded, work.bytes(source, room))
+		if (read < folded.length) return
+		const [, , used] = new Uint32Array(work.exports.memory.buffer, ...done)
+		const missing = used! + written * 2 + 2 - entries
+		if (missing > 0) {
+			work.take(missing * 2)
+			entries += missing
 		}
+		if (!work.exports.bh_build(source, written, ...done, ...text, ...sizes, ...letters, records, entries, ...table, ...starts)) return
 	}
+	const [count, textBytes, used] = new Uint32Array(work.exports.memory.buffer, ...done)
+	const padded = Math.ceil(count! / BLOCK) * BLOCK
+	return [[[text[0], textBytes!], 1], [[sizes[0], padded], 1], [[letters[0], padded], 4], [[records, used!], 2]]
 }
 
 /** Searches a list, without keeping it. */
@@ -121,8 +123,19 @@ export class Matcher {
 	#threshold: number
 
 	constructor(module: WebAssembly.Module, source: Source) {
-		const work = new Memory(module)
-		const index = build(work, source)
+		// Most lists have few different words. If this one has more, it needs another try with more room.
+		let slots = 4096
+		while (slots < source.parts.reduce((sum, part) => sum + part.length, 0) / 48) slots *= 2
+		// UTF-8 takes at most three bytes for each unit of UTF-16. Very few characters become more than one when they are folded.
+		let room = source.parts.reduce((most, part) => Math.max(most, part.length), 0) * 3
+		let work = new Memory(module)
+		let index = build(work, source.parts, slots, room)
+		while (!index) {
+			slots *= 2
+			room *= 2
+			work = new Memory(module)
+			index = build(work, source.parts, slots, room)
+		}
 		// Building takes more memory than searching, and memory cannot be given back, so only the result moves to a new one.
 		const memory = this.#memory = new Memory(module)
 		const parts = index.map(([[at, length], size]) => {
@@ -149,13 +162,12 @@ export class Matcher {
 	/** The best matches, the best first. */
 	search(query: string): Match[] {
 		const folded = fold(query)
-		// At least as many as the engine will find: punctuation can separate words, and `&` is one.
-		const tokens = Math.min(folded.split(/[^\p{L}\p{N}]+/u).length + folded.split("&").length - 1, MAX_TOKENS)
-		if (tokens > this.#room) {
-			this.#memory.take((tokens - this.#room) * this.#words * 2)
-			this.#room = tokens
-		}
 		const { written } = encoder.encodeInto(folded, this.#memory.bytes(this.#query, QUERY_BYTES))
+		const words = this.#memory.exports.bh_count_words(this.#query, written)
+		if (words > this.#room) {
+			this.#memory.take((words - this.#room) * this.#words * 2)
+			this.#room = words
+		}
 		const found = this.#memory.exports.bh_search(
 			...this.#fixed, this.#query, written, this.#threshold, ...this.#state, this.#grades, this.#room * this.#words, ...this.#best,
 		)

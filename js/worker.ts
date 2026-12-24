@@ -39,9 +39,8 @@ scope.onmessage = ({ data }) => {
 		waiting.delete(id)
 	} else {
 		const { search, query } = data
-		const older = waiting.get(id)
+		const running = waiting.has(id)
 		waiting.set(id, { search, query })
-		if (older) answer({ id, search: older.search })
-		else run(id)
+		if (!running) run(id)
 	}
 }

@@ -13,24 +13,30 @@ export type WorkerMatcher = {
 
 type Waiting = { resolve(matches: Match[] | undefined): void, reject(error: Error): void }
 
-let shared: { worker: Worker, lists: Map<number, Map<number, Waiting>> } | undefined
+/** The search of a list that has no answer yet. */
+type List = { search: number, waiting?: Waiting }
+
+let shared: { worker: Worker, lists: Map<number, List> } | undefined
 let lastId = 0
 
 /** All lists have the same worker, which goes away with the last of them. */
 function connect() {
 	if (shared) return shared
 	const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" })
-	const lists: Map<number, Map<number, Waiting>> = new Map()
+	const lists = new Map<number, List>()
 	worker.onmessage = ({ data: { id, search, matches, error } }: MessageEvent<Response>) => {
-		const waiting = lists.get(id)?.get(search)
-		lists.get(id)?.delete(search)
-		if (error === undefined) waiting?.resolve(matches)
-		else waiting?.reject(new Error(error))
+		const list = lists.get(id)
+		// An older search may have been running already when the newer one was sent.
+		if (!list?.waiting || list.search !== search) return
+		const { resolve, reject } = list.waiting
+		list.waiting = undefined
+		if (matches) resolve(matches)
+		else reject(new Error(error))
 	}
 	worker.onerror = event => {
-		for (const searches of lists.values()) {
-			for (const { reject } of searches.values()) reject(new Error(event.message || "The worker could not start"))
-			searches.clear()
+		for (const list of lists.values()) {
+			list.waiting?.reject(new Error(event.message || "The worker could not start"))
+			list.waiting = undefined
 		}
 	}
 	return shared = { worker, lists }
@@ -41,22 +47,22 @@ export function createWorkerMatcher<T>(list: Iterable<T>, options: Options<T> = 
 	const source = extract(list, options)
 	const { worker, lists } = connect()
 	const id = ++lastId
-	const searches = new Map<number, Waiting>()
-	lists.set(id, searches)
+	const own: List = { search: 0 }
+	lists.set(id, own)
 	const send = (request: Request) => worker.postMessage(request)
 	send({ type: "list", id, source })
-	let last = 0
 	return {
 		search(query) {
 			if (!lists.has(id)) return Promise.resolve(undefined)
+			own.waiting?.resolve(undefined)
 			return new Promise((resolve, reject) => {
-				searches.set(++last, { resolve, reject })
-				send({ type: "search", id, search: last, query })
+				own.waiting = { resolve, reject }
+				send({ type: "search", id, search: ++own.search, query })
 			})
 		},
 		close() {
 			if (!lists.delete(id)) return
-			for (const { resolve } of searches.values()) resolve(undefined)
+			own.waiting?.resolve(undefined)
 			send({ type: "close", id })
 			if (!lists.size) {
 				worker.terminate()

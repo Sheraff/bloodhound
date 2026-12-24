@@ -1,8 +1,8 @@
 # Bloodhound
 
 Search for lists of short texts, such as the tracks, artists and albums of a music library. It forgives typos, missing accents,
-missing spaces, and words in any order. The engine is written in [Blood](https://blood-lang.org) and is 10 kB of WebAssembly
-(compressed); with the JavaScript around it, it is 17 kB.
+missing spaces, and words in any order. The engine is written in [Blood](https://blood-lang.org) and is 11 kB of WebAssembly
+(compressed); with the JavaScript around it, it is 18 kB.
 
 ```ts
 import { createMatcher } from "@sheraff/bloodhound"
@@ -29,7 +29,10 @@ input.addEventListener("input", async () => {
 |---|---|
 | `keys` | Paths, which can go through arrays, or functions that return text. `{ key, weight }` makes a field count less, with a weight from 0 to 1. Not needed for a list of strings |
 | `limit` | The most results, 12 by default |
-| `threshold` | The lowest score of a result, from 0 to 1. 0.2 by default |
+| `threshold` | The lowest score of a result, 0.2 by default |
+
+A score is 1 if a field is the same as the query, apart from case, accents and punctuation. Anything else has less, however good.
+The weight of a field limits its score: 0.6 is the most for one with a weight of 0.6.
 
 A list cannot be changed, only made again. Browsers need WebAssembly SIMD: Chrome 91, Firefox 89, Safari 16.4.
 
@@ -56,16 +59,19 @@ two artists with a track of the same name, so nothing can get to 100%. The other
 
 89,379 tracks with artists and albums, on a Ryzen 9 9955HX, in Node 26:
 
-| | creep | radiohead creep | bohemain rhapsody | let me down slowly | To prepare | Memory |
+| | creep | radiohead creep | bohemain rhapsody | let me down slowly | To prepare | Memory after that |
 |---|---|---|---|---|---|---|
-| **Bloodhound** | 1.0 ms | 1.6 ms | 1.0 ms | 2.9 ms | 142 ms | 5.0 MB |
+| **Bloodhound** | 1.0 ms | 1.5 ms | 1.0 ms | 2.9 ms | 132 ms | 5.2 MB |
 | Before | 500 ms | 1420 ms | 1541 ms | 1661 ms | 64 ms | 8.0 MB |
 | Fuse.js | 620 ms | 2215 ms | 2624 ms | 2685 ms | 76 ms | 57 MB |
 | Fuse.js, extended search | 364 ms | 611 ms | 496 ms | 445 ms | 104 ms | 39 MB |
 | uFuzzy | 4.3 ms | 5.7 ms | 3.9 ms | 5.2 ms | 93 ms | 8.0 MB |
 | MiniSearch | 0.2 ms | 1.2 ms | 1.5 ms | 9.8 ms | 949 ms | 106 MB |
 
-In Chrome, preparing that list in a worker keeps the page busy for 34 ms, the first answer comes after 112 ms, and those while
+While Bloodhound prepares, it has up to 10.7 MB of WebAssembly memory, and 10.9 MB of text taken from the list. Those of the
+others were not measured.
+
+In Chrome, preparing that list in a worker keeps the page busy for about 40 ms, the first answer comes after about 120 ms, and those while
 typing take 1 to 4 ms.
 
 ## How it works
@@ -83,7 +89,8 @@ are skipped, 16 at a time, because a set of their letters shows that too many ar
 records, words that cannot get another one among them no longer matter: `me` alone is not enough for `let me down slowly`. Only
 the best are kept, so nothing is sorted but those (`src/rank.blood`).
 
-The score of a record is how well each word of the query is matched, wherever that is. Longer words count more. It is a bit
+The score of a record is how well each word of the query is matched, wherever that is. A word that is in the query three times
+has to be there three times. Longer words count more. It is a bit
 better if the words are in the same order, at the start, or all there is in a field. If several records are equally good, the
 shortest is first, and then the first in the list.
 

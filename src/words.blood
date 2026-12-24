@@ -184,3 +184,17 @@ fn Words.next(mut w: Words, src: [u8]) -> Found {
     }
     .End
 }
+
+/// How many words of a query count.
+fn count_words(query: [u8]) -> u64 {
+    let words = Words {}
+    let count = 0u64
+    while count < MAX_TOKENS {
+        match words.next(query) {
+            .Word => { count = count + 1 },
+            .End => { break },
+            _ => {},
+        }
+    }
+    count
+}

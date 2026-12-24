@@ -1,11 +1,14 @@
 /// Finds the best records.
 namespace bloodhound
 
-/// The most that `more` in `rank` can be, out of 1024.
-priv const MOST: u32 = 614
+/// How much the grades of a value count, out of 1024, if it is the same as the query. Any other counts less.
+priv const SAME: u32 = 640
 
-/// The score if all words of the query are in one value, in order, and nothing else is.
-const PERFECT: u32 = 38224
+/// The score of a record with a value that is the same as the query, in a field that counts in full.
+const PERFECT: u32 = 39843
+
+/// Not a word of the query.
+priv const NONE: u64 = 99
 
 /// Bytes to remember a word of the query: its size and text.
 const MEMORY: u64 = 128
@@ -13,19 +16,20 @@ const MEMORY: u64 = 128
 /// Puts the best records for `query` in `best`, and returns how many there are. The high half of each has its score, the low
 /// one its number.
 ///
-/// `grades` needs an entry for each word of the index and each word of the query; words of the query that have no room are
-/// ignored. `memory` (`MAX_TOKENS * MEMORY`) and `joins` (`MAX_TOKENS * MAX_JOINS * JOIN`) go with it. If all three are left
+/// `grades` needs an entry for each word of the index and each word of the query, of which there are `count_words`. `memory` (`MAX_TOKENS * MEMORY`) and `joins` (`MAX_TOKENS * MAX_JOINS * JOIN`) go with it. If all three are left
 /// alone between queries, only words that changed are compared with the index again.
 /// `weights` is how much each field counts, out of 255. Records with a score below `least` are left out, and
-/// none is above `PERFECT`.
+/// only those with a value that is the same as the query have `PERFECT`.
 @overflow(wrap)
 fn search(
     index: Index, weights: [u8], query: [u8], least: u32, mut memory: [u8], mut joins: [u64], mut grades: [u16], mut best: [u64],
 ) -> u64 {
     let count = index.sizes.len()
     if count == 0 || best.len() == 0 { return 0 }
-    let room = std.num.min(grades.len() / count, MAX_TOKENS)
+    let room = count_words(query)
     let tokens = 0u64
+    // Which word of the query is the same as an earlier one, and the last such one. A record needs as many of them.
+    let earlier = [NONE; 16]
     let words = Words {}
     let worth = [0u32; 16]
     loop {
@@ -56,11 +60,18 @@ fn search(
         let letters = 0u32
         for b in token { if b & 0xc0 != 0x80 { letters = letters + 1 } }
         worth[tokens] = std.num.min(letters, 12) + 1
+        for t in 0..tokens {
+            let other = t * MEMORY
+            let same = for i in 0..token.len() + 1 { if memory[other + i] != memory[slot + i] { break false } } else { true }
+            if same { earlier[tokens] = t }
+        }
         tokens = tokens + 1
     }
     if tokens == 0 { return 0 }
 
-    rank(index.records, count, tokens, worth, weights, least, joins, grades, mut best)
+    // If there are more words than count, nothing is known to be the same as the query.
+    let whole = words.next(query) is .End
+    rank(index.records, count, tokens, worth, earlier, whole, weights, least, joins, grades, mut best)
 }
 
 /// The word is a reason to look at a record.
@@ -99,7 +110,7 @@ priv fn mark(grades: [u16], joins: [u64], least: u32, mut matters: [u8]) -> u32 
 
 @overflow(wrap)
 priv fn rank(
-    records: [u16], count: u64, tokens: u64, worth: [u32; 16], weights: [u8], least: u32, joins: [u64], grades: [u16],
+    records: [u16], count: u64, tokens: u64, worth: [u32; 16], earlier: [u64; 16], whole: bool, weights: [u8], least: u32, joins: [u64], grades: [u16],
     mut best: [u64],
 ) -> u64 {
     let matters = [0u8; 65536]
@@ -107,7 +118,7 @@ priv fn rank(
     for w in weights { heaviest = std.num.max(heaviest, w.to_u32()) }
     if weights.is_empty() { heaviest = 255 }
     // What a grade of each word of the query adds to a score at most, and what its best one does.
-    let factor = heaviest * MOST
+    let factor = heaviest * SAME
     let most = [0u32; 16]
     for t in 0..tokens {
         let from = t * MAX_JOINS * JOIN
@@ -125,6 +136,9 @@ priv fn rank(
     // The best grade of each word of the query, in this value and in this record.
     let value = [0u32; 16]
     let record = [0u32; 16]
+    // A word of a record is only good for one of several words of the query that are the same: the first of those has the best
+    // grade, the next one the second best, and so on. This is what each leaves for the next.
+    let spare = [0u32; 16]
     // How far a word of the query got that is several in the value (a bit for each place), and at which word.
     let reached = [0u64; 16]
     let reached_at = [0u32; 16]
@@ -167,6 +181,8 @@ priv fn rank(
             let first = 0u32
             let previous = 0u32
             let previous_at = 0u32
+            // How many words are the same as those of the query, at the same place.
+            let same = 0u32
             at = at + 1
             while at < records.len() && records[at] < RECORD {
                 let entry = records[at].to_u32()
@@ -196,7 +212,10 @@ priv fn rank(
                     }
                     hits = hits | 1 << t.to_u32()
                     top = std.num.max(top, grade)
-                    value[t] = std.num.max(value[t], grade)
+                    if grade == EXACT && clock == before + 1 + t.to_u32() { same = same + 1 }
+                    let new = if earlier[t] == NONE { grade } else { spare[earlier[t]] }
+                    spare[t] = std.num.min(value[t], new)
+                    value[t] = std.num.max(value[t], new)
                 }
                 if hits == 0 { continue }
                 in_value = in_value | hits
@@ -208,11 +227,23 @@ priv fn rank(
             }
             if in_value != 0 {
                 some = true
+                let words = clock - before
+                let explained = 0u32
+                for t in 0..tokens { explained = explained + value[t] }
                 // Up to 1/8 more if the query explains all of this value, and a bit for the right order and the start.
-                let more = 512 + quality * 64 / ((clock - before) * EXACT) + std.num.min(pairs.popcount(), 3) * 10 + (first & 1) * 8
+                let more = if whole && same == words && words.to_u64() == tokens { SAME } else {
+                    512 + std.num.min(quality, explained) * 64 / (words * EXACT) + std.num.min(pairs.popcount(), 3) * 10 + (first & 1) * 8
+                }
                 let weight = if field < weights.len() { weights[field].to_u32() } else { 255 }
                 for t in 0..tokens {
-                    record[t] = std.num.max(record[t], value[t] * weight * more >> 10)
+                    let new = value[t] * weight * more >> 10
+                    let old = record[t]
+                    let most = std.num.max(new, old)
+                    // Two values can also have the same word, as in `Iron Maiden` by Iron Maiden, which is almost as good.
+                    let rest = std.num.min(new, old) * 3 / 4
+                    let left = if earlier[t] == NONE { 0 } else { spare[earlier[t]] }
+                    record[t] = std.num.max(most, left)
+                    spare[t] = if left > most { most } else { std.num.max(rest, left) }
                     value[t] = 0
                 }
             }

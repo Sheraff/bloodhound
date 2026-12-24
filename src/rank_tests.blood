@@ -128,3 +128,26 @@ test "records that are left out early would not have been among the best" (seed:
         for limit in [1u64, 3, 40] { assert list.search(query, limit) == all.slice(0, std.num.min(limit, all.len())) }
     }
 }
+
+test "what is the same as the query is first, with the best score" (seed: u64) {
+    // Few words, to have many that are repeated.
+    let r = std.rand.seeded(seed)
+    let words = ["go", "la", "land", "run", "&", "a"]
+    let items: Vec<str> = []
+    for _ in 0..500 {
+        let item = ""
+        for w in 0..1 + r.below(5) { item.push(if w > 0 { " " } else { "" }); item.push(words[r.below(words.len())]) }
+        items.push(item)
+    }
+    let list = List.new(items)
+    for query in items {
+        for m in list.search(query, 500) { assert (m.score == PERFECT.to_u64()) == (items[m.index] == query) }
+        assert items[list.search(query, 1)[0].index] == query
+    }
+}
+
+test "a word is only good for one of several that are the same" {
+    // Nothing here is the same as the query, so it is not that which decides.
+    assert ranking(["Go Go Live", "Go Go Go Tonight Live"], "go go go live")[0] == "Go Go Go Tonight Live"
+    assert ranking(["Queen\u{1f}Prince", "Prince and the Queen\u{1f}Queen"], "queen queen")[0] == "Prince and the Queen\u{1f}Queen"
+}
