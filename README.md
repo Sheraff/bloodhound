@@ -44,7 +44,7 @@ queries in lists of 10,000 items, in %. They were not used for tuning.
 
 | | Tracks | Albums | Artists |
 |---|---|---|---|
-| **Bloodhound** | **95** / 99.6 | **80** / 96.8 | **90** / 99.6 |
+| **Bloodhound** | **95** / 99.6 | **80** / 97.1 | **90.4** / 99.6 |
 | Before (longest common substring, then edit distance) | 72.1 / 90.6 | 57.1 / 81.8 | 82.5 / 98.2 |
 | Fuse.js 7.5 | 57.1 / 84.2 | 67.5 / 90.7 | 85 / 97.5 |
 | Fuse.js 7.5, extended search | 85.2 / 96.5 | 70 / 90.7 | 80.7 / 96.8 |
