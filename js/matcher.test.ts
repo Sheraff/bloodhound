@@ -197,7 +197,20 @@ test("queries of any length and content", async () => {
 	assert.equal(matcher.search("radiohead creep")[0]!.index, 2)
 })
 
+test("values are separate even with missing or empty fields", async () => {
+	const items = [{ a: ["", "one", "", "two"] }, { b: "one two" }, { a: ["one two"] }]
+	const matcher = await createMatcher(items, { keys: ["a", { key: "b", weight: 0.6 }], threshold: 1 })
+	assert.deepEqual(matcher.search("one two"), [{ index: 2, score: 1 }])
+	assert.deepEqual(matcher.search("two"), [{ index: 0, score: 1 }])
+})
+
 test("more different words than there is room for at first", async () => {
+	const pairs = Array.from({ length: 3000 }, (_, i) => `x${i} y${i}`)
+	const retried = await createMatcher(pairs)
+	assert.equal(retried.search("x2999 y2999")[0]!.index, 2999)
+})
+
+test("word numbers that take two entries", async () => {
 	const items = Array.from({ length: 70000 }, (_, i) => `${i.toString(36)}q`)
 	const matcher = await createMatcher(items)
 	for (const index of [0, 61439, 61440, 65535, 69999]) assert.equal(matcher.search(items[index]!)[0]!.index, index)

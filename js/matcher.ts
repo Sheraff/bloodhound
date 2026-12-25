@@ -136,9 +136,10 @@ export class Matcher {
 
 	constructor(module: WebAssembly.Module, source: Source) {
 		this.#module = module
-		// Most lists have few different words. If this one has more, it needs another try with more room.
+		// Keep the text estimate, but leave room for one distinct word per item even for short names.
 		let slots = 4096
-		while (slots < source.parts.reduce((sum, part) => sum + part.length, 0) / 48) slots *= 2
+		const units = source.parts.reduce((sum, part) => sum + part.length, 0)
+		while (slots < Math.max(units / 48, source.count * 4 / 3)) slots *= 2
 		// UTF-8 takes at most three bytes for each unit of UTF-16. Very few characters become more than one when they are folded.
 		let room = source.parts.reduce((most, part) => Math.max(most, part.length), 0) * 3
 		let work = new Memory(module)
