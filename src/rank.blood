@@ -324,7 +324,7 @@ priv fn rank(
                 at = at + 1
                 clock = clock + 1
                 if entry >= WIDE {
-                    id = (entry + (records[at].to_u32() - WIDE_HIGH) * WIDE_CODES).to_u64()
+                    id = (entry + wide_quotient(records[at]) * WIDE_CODES).to_u64()
                     at = at + 1
                 }
                 let place = (clock - before - 1).to_u64()
