@@ -7,11 +7,15 @@ priv const LATIN: [u8; 400] = b"aaaaaa.ceeeeiiii.nooooo..uuuuy..aaaaaa.ceeeeiiii
 priv const LATIN_MORE: [u8; 256] = b"aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiiikkkkkkllllllllmmmmmmnnnnnnnnoooooooopppprrrrrrrrssssssssssttttttttuuuuuuuuuuvvvvwwwwwwwwwwxxxxyyzzzzzzhtwyas....aaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyy......"
 
 /// Adds text without diacritics and in lower case. What separates values and records is replaced, but not what separates fields.
-fn fold(text: [u8], mut out: Vec<u8>) {
+fn fold(text: [u8], mut out: Vec<u8>) { fold_with(text, mut out, false) }
+
+/// Like `fold`, optionally turning tabs into `FIELD_END` without allocating a copy first.
+fn fold_with(text: [u8], mut out: Vec<u8>, tabs: bool) {
     let at = 0u64
     while at < text.len() {
-        if text[at] < 0x80 {
-            out.push(if text[at] == VALUE_END || text[at] == RECORD_END { ' ' } else { text[at] })
+        let b = text[at]
+        if b < 0x80 {
+            out.push(if b == VALUE_END || b == RECORD_END { ' ' } else if tabs && b == '\t' { FIELD_END } else { b })
             at = at + 1
             continue
         }
