@@ -428,13 +428,20 @@ priv fn skip(records: [u16], matters: [u8], start: u64) -> (u64, u32) {
     let skipped = 0u32
     while from + 16 <= records.len() {
         let some = 0u8
-        for i in 0..16 { some = some | matters[records[from + i].to_u64()] }
-        if some & LOOK != 0 { break }
+        let block = records[from..from + 16]
+        for entry in block { some = some | matters[entry.to_u64()] }
         let starts = ((std.simd.u16x16.load_slice(records, from) & high) == mark).bitmask()
+        if some & LOOK != 0 {
+            // Skip the records before the first hit in this block as well.
+            let i = 0u64
+            while matters[block[i].to_u64()] & LOOK == 0 { i = i + 1 }
+            starts = starts & ((1u32 << i.to_u32()) - 1)
+        }
         if starts != 0 {
             skipped = skipped + starts.popcount()
             at = from + 31 - starts.leading_zeros().to_u64()
         }
+        if some & LOOK != 0 { break }
         from = from + 16
     }
     (at, if skipped > 0 { skipped - 1 } else { 0 })
