@@ -80,6 +80,16 @@ test "the same search twice, and after others, gives the same" {
     assert list.search("alpha gamma", 4) == first
 }
 
+test "the first hit can be anywhere in a block" {
+    // Each empty record takes one entry. The word can even be first in the next block, apart from its record marker.
+    for i in 0..32 {
+        let items: Vec<str> = []
+        for j in 0..48 { items.push(if i == j { "target" } else { "" }) }
+        let matches = List.new(items).search("target", 2)
+        assert matches.len() == 1 && matches[0].index == i
+    }
+}
+
 test "every record is counted, whatever is around it" (seed: u64) {
     // Unique words, so many that they take two entries, in records of all sizes.
     let r = std.rand.seeded(seed)
