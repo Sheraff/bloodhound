@@ -26,10 +26,18 @@ priv const LEAST: u32 = PERFECT / 5
 priv const PART: u64 = 65536
 
 /// Items can have several fields, with `\u{1f}` between them.
-pub fn List.new(items: [str]) -> List {
+pub fn List.new(items: [str]) -> List { List.build_list(items, false) }
+
+/// Like `List.new`, with tabs separating fields.
+fn List.from_tabs(items: [str]) -> List { List.build_list(items, true) }
+
+priv fn List.build_list(items: [str], tabs: bool) -> List {
+    let bytes = 0u64
+    for item in items { bytes = bytes + item.len() }
     let slots = 4096u64
+    while slots < bytes / 48 { slots = slots * 2 }
     loop {
-        match List.attempt(items, slots) {
+        match List.attempt(items, slots, tabs) {
             .Some(list) => { break list },
             .None => { slots = slots * 2; continue },
         }
@@ -37,7 +45,7 @@ pub fn List.new(items: [str]) -> List {
 }
 
 /// Makes an index if its words fit in three quarters of `slots`.
-priv fn List.attempt(items: [str], slots: u64) -> Option<List> {
+priv fn List.attempt(items: [str], slots: u64, tabs: bool) -> Option<List> {
     let words = slots / 4 * 3
     let text = std.Vec.filled<u8>(words * 10, 0)
     let sizes = std.Vec.filled<u8>(words, 0)
@@ -48,7 +56,7 @@ priv fn List.attempt(items: [str], slots: u64) -> Option<List> {
     let done = Built {}
     let source: Vec<u8> = []
     for i in 0..items.len() {
-        fold(items[i], mut source)
+        fold_with(items[i], mut source, tabs)
         source.push(RECORD_END)
         if source.len() < PART && i + 1 < items.len() { continue }
         while records.len() < done.records + entries_of(source.len()) { records.push(0) }

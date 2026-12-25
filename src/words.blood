@@ -142,7 +142,7 @@ fn Words.next(mut w: Words, src: [u8]) -> Found {
             continue
         }
         if is_letter(b) || b - '0' < 10 {
-            w.push(if b - 'A' < 26 { b + 32 } else { b })
+            w.push(b | 32)
             w.at = w.at + 1
             continue
         }

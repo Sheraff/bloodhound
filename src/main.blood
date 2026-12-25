@@ -54,9 +54,8 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     }
     let text = std.text.from_utf8_lossy(input)
     let lines = text.lines()
-    let items = [line.replace("\t", "\u{1f}") for line in lines]
     let out = std.bytes.Bytes.new()
-    for m in List.new(items).search(rest[0], std.num.min(limit, items.len())) {
+    for m in List.from_tabs(lines).search(rest[0], std.num.min(limit, lines.len())) {
         if scores {
             let thousandths = std.num.min(m.score * 1000 / PERFECT.to_u64(), 1000)
             out.push_u64(thousandths / 1000)
