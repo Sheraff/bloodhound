@@ -21,7 +21,9 @@ struct Index {
 }
 
 const WIDE: u32 = 0xf000
-const WIDE_CODES: u32 = 0xe00
+const WIDE_CODES: u32 = 0xc00
+/// The second entry of a wide word starts here, so it never collides with word numbers in `skip`.
+const WIDE_HIGH: u32 = 0xfc00
 const FIELD: u16 = 0xff00
 const RECORD: u16 = 0xfe00
 const MAX_FIELDS: u64 = 255
@@ -75,7 +77,8 @@ fn build(
     if records.len() < done.records + entries_of(src.len()) { return .None }
     let slots = (table.len() - 1).to_u32()
     // The table finds nothing quickly when it is full.
-    let most = std.num.min(table.len() / 4 * 3, std.num.min(sizes.len(), std.num.min(letters.len(), starts.len()))) / BLOCK * BLOCK
+    let limit = (WIDE + WIDE_CODES * (RECORD.to_u32() - WIDE_HIGH)).to_u64()
+    let most = std.num.min(limit, std.num.min(table.len() / 4 * 3, std.num.min(sizes.len(), std.num.min(letters.len(), starts.len())))) / BLOCK * BLOCK
     let field = 0u64
     let named = false
     let mark = RECORD
@@ -129,7 +132,7 @@ fn build(
                 } else {
                     let rest = id.to_u32() - WIDE
                     records[done.records] = (WIDE + rest % WIDE_CODES).to_u16()
-                    records[done.records + 1] = (rest / WIDE_CODES).to_u16()
+                    records[done.records + 1] = (WIDE_HIGH + rest / WIDE_CODES).to_u16()
                     done.records = done.records + 2
                 }
             },
