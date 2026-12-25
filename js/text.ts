@@ -35,7 +35,7 @@ const FIELD_END = "\x1f"
 const CONTROLS = /[\x1d-\x1f]/
 const CONTROLS_ALL = /[\x1d-\x1f]/g
 
-/** Adds what is at a path to `text`, with a `VALUE_END` after each value. */
+/** Adds what is at a path to `text`, with a `VALUE_END` between values. */
 function read(value: unknown, path: readonly string[], at: number, text: string): string {
 	for (; typeof value === "object" && value !== null; at++) {
 		if (Array.isArray(value)) {
@@ -47,7 +47,8 @@ function read(value: unknown, path: readonly string[], at: number, text: string)
 	}
 	if (at < path.length || (typeof value !== "string" && typeof value !== "number")) return text
 	const string = typeof value === "string" ? value : String(value)
-	return text + (CONTROLS.test(string) ? string.replaceAll(CONTROLS_ALL, " ") : string) + VALUE_END
+	const clean = CONTROLS.test(string) ? string.replaceAll(CONTROLS_ALL, " ") : string
+	return text ? text + VALUE_END + clean : clean
 }
 
 export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, threshold = 0.2, fill = false }: Options<T>): Source {
@@ -67,7 +68,7 @@ export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, thresho
 		for (let i = 0; i < fields.length; i++) {
 			const { get, path } = fields[i]!
 			if (i > 0) record += FIELD_END
-			record = read(get ? get(item) : item, path, 0, record)
+			record += read(get ? get(item) : item, path, 0, "")
 		}
 		record += RECORD_END
 		chunk.push(record)
