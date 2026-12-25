@@ -91,9 +91,10 @@ function build(work: Memory, parts: string[], slots: number, room: number): Inde
 	const starts = slice(work, words, 4)
 	// Last in memory, to grow with each part.
 	const records = work.take(0)
+	const cache = new Map<string, string>()
 	let entries = 0
 	for (const part of parts) {
-		const folded = fold(part)
+		const folded = fold(part, cache)
 		const { read, written } = encoder.encodeInto(folded, work.bytes(source, room))
 		if (read < folded.length) return
 		const [, , used] = new Uint32Array(work.exports.memory.buffer, ...done)

@@ -46,7 +46,7 @@ function read(value: unknown, path: readonly string[], at: number, text: string)
 		value = (value as Record<string, unknown>)[path[at]!]
 	}
 	if (at < path.length || (typeof value !== "string" && typeof value !== "number")) return text
-	const string = String(value)
+	const string = typeof value === "string" ? value : String(value)
 	return text + (CONTROLS.test(string) ? string.replaceAll(CONTROLS_ALL, " ") : string) + VALUE_END
 }
 
@@ -59,22 +59,27 @@ export function extract<T>(list: Iterable<T>, { keys = [""], limit = 12, thresho
 		return { get: typeof key === "function" ? key : undefined, path: typeof key === "string" ? key.split(".").filter(Boolean) : [], weight }
 	})
 	const parts: string[] = []
-	let part = ""
+	const chunk: string[] = []
+	let length = 0
 	let count = 0
 	for (const item of list) {
+		let record = ""
 		for (let i = 0; i < fields.length; i++) {
 			const { get, path } = fields[i]!
-			if (i > 0) part += FIELD_END
-			part = read(get ? get(item) : item, path, 0, part)
+			if (i > 0) record += FIELD_END
+			record = read(get ? get(item) : item, path, 0, record)
 		}
-		part += RECORD_END
+		record += RECORD_END
+		chunk.push(record)
+		length += record.length
 		count++
-		if (part.length > 1 << 16) {
-			parts.push(part)
-			part = ""
+		if (length > 1 << 16) {
+			parts.push(chunk.join(""))
+			chunk.length = 0
+			length = 0
 		}
 	}
-	parts.push(part)
+	parts.push(chunk.join(""))
 	return {
 		parts,
 		count,
@@ -93,9 +98,16 @@ const DIACRITIC = /\p{Diacritic}/gu
  *
  * The engine does the rest: case of ASCII, punctuation, and letters like `ø` that Unicode does not decompose.
  */
-export function fold(text: string): string {
+export function fold(text: string, cache?: Map<string, string>): string {
 	// An acute accent on its own is a mistyped apostrophe, and would become a space.
-	return text.replace(FOREIGN, run => run.replaceAll("´", "'").normalize("NFKD").replace(DIACRITIC, "").toLowerCase())
+	return text.replace(FOREIGN, run => {
+		let folded = cache?.get(run)
+		if (folded === undefined) {
+			folded = run.replaceAll("´", "'").normalize("NFKD").replace(DIACRITIC, "").toLowerCase()
+			cache?.set(run, folded)
+		}
+		return folded
+	})
 }
 
 /** A query, folded and without what separates values. */
