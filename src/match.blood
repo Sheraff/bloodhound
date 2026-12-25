@@ -158,18 +158,21 @@ fn tolerance(len: u64) -> u64 {
 /// `whole` is whether the word has all letters of the pattern. Otherwise the pattern cannot be inside.
 @inline
 @overflow(wrap)
-priv fn grade(p: Pattern, word: [u8], allowed: u64, whole: bool) -> u32 {
-    let c = p.compare(word, if whole { 0xffff } else { allowed })
-    if c.distance == 0 { return EXACT }
-    let after = std.num.min(c.after, 10).to_u32()
+priv fn grade(p: Pattern, word: [u8], allowed: u64, whole: bool, ascii: bool) -> u32 {
+    let limit = if !whole && ascii { std.num.min(word.len(), p.len + allowed) } else { word.len() }
+    let c = p.compare(word[0..limit], if whole { 0xffff } else { allowed })
+    let tail = word.len() - limit
+    let distance = if tail > 0 { allowed + 1 } else { c.distance }
+    if distance == 0 { return EXACT }
+    let after = std.num.min(c.after + tail, 10).to_u32()
     if c.start == 0 { return START - after * 4 }
     let best = 0u32
     if c.inside && p.len > 1 {
         best = INSIDE - std.num.min(c.len - p.len, 12).to_u32() * 4 - (if p.len == 2 { 40u32 } else { 0 })
     }
     let len = p.len.to_u32()
-    if c.distance <= allowed {
-        best = std.num.max(best, 230 - c.distance.to_u32() * 330 / len)
+    if distance <= allowed {
+        best = std.num.max(best, 230 - distance.to_u32() * 330 / len)
     }
     if c.start <= allowed {
         let lost = c.start.to_u32() * 360 / len + after * 4 + 8
@@ -190,31 +193,19 @@ priv fn common(a: [u8], b: [u8]) -> u64 {
     n
 }
 
-/// Which words of the block at `at` have all but `allowed` of `some` letters.
+/// Which lanes have at most `allowed` bits set (for `allowed` up to 3, avoiding scalarized SIMD popcount on wasm32).
 @inline
 @overflow(wrap)
-priv fn having(letters: [u32], at: u64, some: u32, allowed: u32) -> u32 {
-    let wanted = std.simd.u32x8.splat(some & ~FOREIGN)
+priv fn few(missing: simd<u32, 8>, allowed: u32) -> u32 {
     let none = std.simd.u32x8.splat(0)
-    let low = std.simd.u32x8.load_slice(letters, at)
-    let high = std.simd.u32x8.load_slice(letters, at + 8)
-    if allowed == 0 {
-        ((wanted & ~low) == none).bitmask() | ((wanted & ~high) == none).bitmask() << 8
-    } else {
-        let most = std.simd.u32x8.splat(allowed)
-        ((wanted & ~low).popcount() <= most).bitmask() | ((wanted & ~high).popcount() <= most).bitmask() << 8
-    }
-}
-
-/// Which words of the block at `at` have no other letters than `some`.
-@inline
-@overflow(wrap)
-priv fn only(letters: [u32], at: u64, some: u32) -> u32 {
-    let others = std.simd.u32x8.splat(~some & ~FOREIGN)
-    let none = std.simd.u32x8.splat(0)
-    let low = std.simd.u32x8.load_slice(letters, at)
-    let high = std.simd.u32x8.load_slice(letters, at + 8)
-    ((others & low) == none).bitmask() | ((others & high) == none).bitmask() << 8
+    if allowed == 0 { return (missing == none).bitmask() }
+    let one = std.simd.u32x8.splat(1)
+    let left = missing & (missing - one)
+    if allowed == 1 { return (left == none).bitmask() }
+    left = left & (left - one)
+    if allowed == 2 { return (left == none).bitmask() }
+    left = left & (left - one)
+    (left == none).bitmask()
 }
 
 @inline
@@ -242,7 +233,8 @@ priv fn Joiner.fit(mut to: Joiner, token: [u8], word: [u8], mut joins: [u64]) ->
     let ampersand = word.len() == 1 && word[0] == AND
     let whole = if ampersand { 0xffff_ffff_ffff_fffeu64 } else { 0 }
     let rest = 0u64
-    let left = to.places[word[0].to_u64()]
+    let left = if word.len() == 1 { to.places[word[0].to_u64()] }
+        else { to.places[word[0].to_u64()] & (to.places[word[1].to_u64()] >> 1) }
     while left != 0 {
         let from = left.trailing_zeros()
         left = left & (left - 1)
@@ -291,12 +283,22 @@ fn scan(index: Index, token: [u8], mut grades: [u16], mut joins: [u64]) {
     }
     let and = token == b"and"
     let parts = p.letters | letter_bit(AND.to_u32())
+    let wanted = std.simd.u32x8.splat(p.letters & ~FOREIGN)
+    let want_end = std.simd.u32x8.splat(end & ~FOREIGN)
+    let others = std.simd.u32x8.splat(~parts & ~FOREIGN)
+    let none = std.simd.u32x8.splat(0)
+    let allow = allowed.to_u32()
     let at = 0u64
     let top = 0u32
     let from = 0u64
     while from < count {
-        let near = having(index.letters, from, p.letters, allowed.to_u32())
-        let part = if joinable { having(index.letters, from, end, 0) | only(index.letters, from, parts) } else { 0 }
+        let low = std.simd.u32x8.load_slice(index.letters, from)
+        let high = std.simd.u32x8.load_slice(index.letters, from + 8)
+        let near = few(wanted & ~low, allow) | few(wanted & ~high, allow) << 8
+        let part = if joinable {
+            ((want_end & ~low) == none).bitmask() | ((want_end & ~high) == none).bitmask() << 8
+                | ((others & low) == none).bitmask() | ((others & high) == none).bitmask() << 8
+        } else { 0 }
         if near | part == 0 {
             std.simd.u16x16.store_slice(std.simd.u16x16.splat(0), mut grades, from)
             at = at + total(index.sizes, from)
@@ -310,14 +312,19 @@ fn scan(index: Index, token: [u8], mut grades: [u16], mut joins: [u64]) {
             at = at + size
             let result = 0u32
             if near & 1 != 0 && size + allowed >= p.len {
-                result = if p.len < 3 && (index.letters[i] | p.letters) & FOREIGN == 0 { grade_short(token, word) }
-                    else { grade(p, word, allowed, p.letters & ~index.letters[i] & ~FOREIGN == 0) }
+                let ascii = index.letters[i] & FOREIGN == 0
+                result = if p.len < 3 && ascii && p.letters & FOREIGN == 0 { grade_short(token, word) }
+                    else { grade(p, word, allowed, p.letters & ~index.letters[i] & ~FOREIGN == 0, ascii) }
                 // The start of a long word is not the word.
                 if p.cut { result = if size == token.len() && same(word, token) { EXACT } else { std.num.min(result, LONG) } }
                 top = std.num.max(top, result)
             }
             if and && size == 1 && word[0] == AND { result = EXACT }
-            if part & 1 != 0 { result = result | joiner.fit(token, word, mut joins).to_u32() }
+            if part & 1 != 0 {
+                let maybe = if size == 1 { word[0] == AND || joiner.places[word[0].to_u64()] != 0 }
+                    else { joiner.places[word[0].to_u64()] & (joiner.places[word[1].to_u64()] >> 1) != 0 }
+                if maybe { result = result | joiner.fit(token, word, mut joins).to_u32() }
+            }
             grades[i] = result.to_u16()
             near = near >> 1
             part = part >> 1
@@ -361,15 +368,28 @@ priv fn scan_shared(index: Index, p: Pattern, token: [u8], mut grades: [u16]) {
         at = at + size
     }
     let parts = [0u32; 64]
-    let count = p.len - least + 1
-    for i in 0..count { for j in i..i + least { parts[i] = parts[i] | bits[j] } }
+    let unique = 0u64
+    for i in 0..p.len - least + 1 {
+        let mask = 0u32
+        for j in i..i + least { mask = mask | bits[j] }
+        mask = mask & ~FOREIGN
+        let seen = false
+        for k in 0..unique { if parts[k] == mask { seen = true; break } }
+        if !seen { parts[unique] = mask; unique = unique + 1 }
+    }
 
+    let none = std.simd.u32x8.splat(0)
     let words = index.sizes.len()
     at = 0
     let from = 0u64
     while from < words {
+        let low = std.simd.u32x8.load_slice(index.letters, from)
+        let high = std.simd.u32x8.load_slice(index.letters, from + 8)
         let some = 0u32
-        for i in 0..count { some = some | having(index.letters, from, parts[i], 0) }
+        for i in 0..unique {
+            let wanted = std.simd.u32x8.splat(parts[i])
+            some = some | ((wanted & ~low) == none).bitmask() | ((wanted & ~high) == none).bitmask() << 8
+        }
         if some == 0 {
             at = at + total(index.sizes, from)
             from = from + BLOCK
