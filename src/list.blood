@@ -35,7 +35,9 @@ priv fn List.build_list(items: [str], tabs: bool) -> List {
     let bytes = 0u64
     for item in items { bytes = bytes + item.len() }
     let slots = 4096u64
-    while slots < bytes / 48 { slots = slots * 2 }
+    // Leave room for one distinct word per item, even for short names.
+    let estimate = std.num.max(bytes / 48, items.len() * 4 / 3)
+    while slots < estimate { slots = slots * 2 }
     loop {
         match List.attempt(items, slots, tabs) {
             .Some(list) => { break list },
