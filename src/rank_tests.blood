@@ -160,3 +160,10 @@ test "control characters do not make more records" {
         assert first.index == index && first.score == PERFECT.to_u64()
     }
 }
+
+test "second entries of words are not like the start of a value, and keep the number" {
+    for quotient in 0..RECORD.to_u32() {
+        let entry = wide_entry(quotient)
+        assert entry < RECORD && wide_quotient(entry) == quotient
+    }
+}

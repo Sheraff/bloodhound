@@ -16,15 +16,34 @@ struct Index {
     /// The words of each value that has any, after `FIELD + n`, or `RECORD + n` for the first of a record.
     ///
     /// Words from `WIDE` on take two entries. The first has the remainder of dividing what is above `WIDE` by `WIDE_CODES`, so
-    /// that it tells most of these words apart. The second has the quotient, which never looks like the start of a value.
+    /// that it tells most of these words apart. The second has the quotient, as `wide_entry` writes it.
     records: [u16]
 }
 
 const WIDE: u32 = 0xf000
-const WIDE_CODES: u32 = 0xe00
+const WIDE_CODES: u32 = 0xc00
+/// Between what the first entry of a word can be and `RECORD`, so these are never taken for words that matter.
+const WIDE_HIGH: u32 = 0xfc00
 const FIELD: u16 = 0xff00
 const RECORD: u16 = 0xfe00
 const MAX_FIELDS: u64 = 255
+
+/// The second entry of a word that takes two. Quotients start at `WIDE_HIGH`, and those for which there is no room (from about
+/// 1.6 million words on) go on from 0. Those can look like other words, which only makes `skip` stop more often than it has to.
+@inline
+@overflow(wrap)
+fn wide_entry(quotient: u32) -> u16 {
+    let room = RECORD.to_u32() - WIDE_HIGH
+    (if quotient < room { WIDE_HIGH + quotient } else { quotient - room }).to_u16()
+}
+
+/// The quotient of a second entry.
+@inline
+@overflow(wrap)
+fn wide_quotient(entry: u16) -> u32 {
+    let entry = entry.to_u32()
+    if entry >= WIDE_HIGH { entry - WIDE_HIGH } else { entry + RECORD.to_u32() - WIDE_HIGH }
+}
 
 /// Set for words that are not only ASCII.
 const FOREIGN: u32 = 0x8000_0000
@@ -129,7 +148,7 @@ fn build(
                 } else {
                     let rest = id.to_u32() - WIDE
                     records[done.records] = (WIDE + rest % WIDE_CODES).to_u16()
-                    records[done.records + 1] = (rest / WIDE_CODES).to_u16()
+                    records[done.records + 1] = wide_entry(rest / WIDE_CODES)
                     done.records = done.records + 2
                 }
             },
