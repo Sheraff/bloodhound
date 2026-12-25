@@ -379,3 +379,9 @@ test("what does not count in a query can be of any length", async () => {
 		assert.ok(!matcher.search(`${item}${" ".repeat(5000)}more`).some(match => match.score === 1))
 	}
 })
+
+test("filling up tells a word from one that it is the start of", async () => {
+	// `slowly` matches two words of the query, as `slow` is not the same word again. Together those count more than the third.
+	const matcher = await createMatcher(["zebrafish", "slowly"], { threshold: 1, fill: true })
+	assert.deepEqual(matcher.search("slowly slow zebrafish").map(match => match.index), [1, 0])
+})
