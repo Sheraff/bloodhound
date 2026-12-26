@@ -119,7 +119,7 @@ It only knows the accents of Latin, Greek and Cyrillic letters. JavaScript has a
 
 ## Build
 
-Needs Blood 0.0.23, Node 24 or later, and Clang 19 or later with `wasm-ld` (`$BLOOD_CC` and `$BLOOD_WASM_LD` if they are not on
+Needs Blood 0.0.24, Node 24 or later, and Clang 19 or later with `wasm-ld` (`$BLOOD_CC` and `$BLOOD_WASM_LD` if they are not on
 `PATH`).
 
 ```sh
