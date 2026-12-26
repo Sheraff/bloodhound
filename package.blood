@@ -1,7 +1,7 @@
 /// Typo-tolerant search over lists of short texts.
 Package {
     name: "bloodhound"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "bloodhound.main"
     toolchain: "0.0.20"
     src: "src"
