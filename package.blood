@@ -3,7 +3,8 @@ Package {
     name: "bloodhound"
     version: "0.1.1"
     entry: "bloodhound.main"
-    toolchain: "0.0.20"
+    toolchain: "0.0.23"
     src: "src"
+    caps: [.Env, .Fs, .Stdio]
     ffi: Ffi { symbols: ["bh_*"] }
 }

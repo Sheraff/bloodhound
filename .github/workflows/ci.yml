@@ -16,10 +16,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
-  BLOOD: 0.0.20
+  BLOOD: 0.0.23
   BLOOD_CC: clang-19
   BLOOD_WASM_LD: wasm-ld-19
-  CHECKSUM: 84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7
+  CHECKSUM: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
 
 jobs:
   test:

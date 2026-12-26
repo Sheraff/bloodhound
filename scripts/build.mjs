@@ -10,7 +10,7 @@ const run = (command, ...args) => execFileSync(command, args, { cwd: root, stdio
 
 mkdirSync(`${root}dist`, { recursive: true })
 const file = `${root}dist/bloodhound.wasm`
-run("blood", "build", "bloodhound.wasm", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "s", "-o", file)
+run("blood", "build", "bloodhound.wasm", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "s", "--lto", "full", "-o", file)
 const wasm = readFileSync(file)
 writeFileSync(`${root}js/engine.ts`, `// Made by scripts/build.mjs.\nconst engine: string = "${wasm.toString("base64")}"\nexport default engine\n`)
 console.log(`wasm: ${wasm.length} bytes, ${gzipSync(wasm, { level: 9 }).length} compressed`)

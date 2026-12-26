@@ -33,7 +33,7 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         let arg = args[i].clone()
         i = i + 1
         match arg {
-            "--help" => { std.sys.Stdio.write_out(HELP)?; return 0 },
+            "--help" => { std.sys.Stdio.write_out_no_sigpipe(HELP)?; return 0 },
             "--scores" => { scores = true },
             "-n" => {
                 let count = if i < args.len() { std.num.parse_u64(args[i]) catch { std.Malformed { .. } | std.Overflow => 0 } } else { 0 }
@@ -46,13 +46,9 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     }
     if rest.is_empty() || rest.len() > 2 { std.sys.Stdio.eprintln(HELP); return 2 }
 
-    let input = std.bytes.Bytes.new()
-    if rest.len() == 2 {
-        std.sys.Fs.read_into(rest[1], mut input)?
-    } else {
-        while std.sys.Stdio.read_in(mut input)? > 0 {}
-    }
-    let text = std.text.from_utf8_lossy(input)
+    let text = std.text.from_utf8_lossy(
+        if rest.len() == 2 { std.sys.Fs.read(rest[1])? } else { std.sys.Stdio.read_all_bytes(std.u64.MAX)?.into_vec() },
+    )
     let lines = text.lines()
     let out = std.bytes.Bytes.new()
     for m in List.from_tabs(lines).search(rest[0], std.num.min(limit, lines.len())) {
@@ -66,6 +62,6 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         out.push_str(lines[m.index])
         out.push_byte('\n')
     }
-    std.sys.Stdio.write_out(out)?
+    std.sys.Stdio.write_out_no_sigpipe(out)?
     0
 }
