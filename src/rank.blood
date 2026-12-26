@@ -23,16 +23,16 @@ const MEMORY: u64 = 128
 
 /// What a search is for.
 @derive(Copy)
-struct Request {
-    query: [u8]
+pub struct Request {
+    pub query: [u8]
     /// Whether that is all of the query. If not, nothing is known to be the same.
-    whole: bool
+    pub whole: bool
     /// How much each field counts, out of `PERFECT`.
-    weights: [u32]
+    pub weights: [u32]
     /// Records with a lower score are left out.
-    least: u32
+    pub least: u32
     /// Whether any text in common counts, to find what is least different when there is not enough that matches.
-    loose: bool
+    pub loose: bool
 }
 
 /// Puts the best records for a query in `best`, and returns how many there are. The high half of each has its score, the low one
@@ -45,7 +45,7 @@ struct Request {
 /// Only the first `MAX_TOKENS` words are looked for. The others matter for values that are the same as the query, and `rest`
 /// needs room for as many as a value can have.
 @overflow(wrap)
-fn search(
+pub fn search(
     index: Index, request: Request, mut memory: [u8], mut joins: [u64], mut grades: [u16], mut rest: [u32], mut best: [u64],
 ) -> u64 {
     let query = request.query
@@ -336,7 +336,7 @@ priv fn rank(
                 if m == 0 { continue }
                 let mask = (m >> 1).to_u32()
                 if extra_mask != 0 && m & 0x80 != 0 { mask = mask | extra_mask }
-                let hits = 0u32
+                let matched = 0u32
                 let top = 0u32
                 while mask != 0 {
                     let t = mask.trailing_zeros().to_u64()
@@ -354,19 +354,19 @@ priv fn rank(
                         else if from & joins[j + 1] != 0 { grade = std.num.max(grade, JOINED_START) }
                         if grade == 0 { continue }
                     }
-                    hits = hits | 1 << t.to_u32()
+                    matched = matched | 1 << t.to_u32()
                     top = std.num.max(top, grade)
                     if grade == EXACT && clock == before + 1 + t.to_u32() { same = same + 1 }
                     let new = if earlier[t] == NONE { grade } else { spare[earlier[t]] }
                     spare[t] = std.num.min(value[t], new)
                     value[t] = std.num.max(value[t], new)
                 }
-                if hits == 0 { continue }
-                in_value = in_value | hits
+                if matched == 0 { continue }
+                in_value = in_value | matched
                 quality = quality + top
-                if clock == before + 1 { first = hits }
-                if previous_at + 1 == clock { pairs = pairs | hits & previous << 1 }
-                previous = hits
+                if clock == before + 1 { first = matched }
+                if previous_at + 1 == clock { pairs = pairs | matched & previous << 1 }
+                previous = matched
                 previous_at = clock
             }
             if in_value != 0 {

@@ -6,18 +6,18 @@ const BLOCK: u64 = 16
 
 /// What `search` reads. All of it is plain data, so it can be saved and moved between threads.
 @derive(Copy)
-struct Index {
+pub struct Index {
     /// The words, without anything between them.
-    text: [u8]
+    pub text: [u8]
     /// Their sizes in bytes.
-    sizes: [u8]
-    /// Which characters they have, by `letter_bit`.
-    letters: [u32]
+    pub sizes: [u8]
+    /// Which characters they have, by `letter_bit`. Signed, as there are no vectors of 16 `u32`.
+    pub letters: [i32]
     /// The words of each value that has any, after `FIELD + n`, or `RECORD + n` for the first of a record.
     ///
     /// Words from `WIDE` on take two entries. The first has the remainder of dividing what is above `WIDE` by `WIDE_CODES`, so
     /// that it tells most of these words apart. The second has the quotient, as `wide_entry` writes it.
-    records: [u16]
+    pub records: [u16]
 }
 
 const WIDE: u32 = 0xf000
@@ -41,8 +41,8 @@ fn wide_entry(quotient: u32) -> u16 {
 @inline
 @overflow(wrap)
 fn wide_quotient(entry: u16) -> u32 {
-    let entry = entry.to_u32()
-    if entry >= WIDE_HIGH { entry - WIDE_HIGH } else { entry + RECORD.to_u32() - WIDE_HIGH }
+    let value = entry.to_u32()
+    if value >= WIDE_HIGH { value - WIDE_HIGH } else { value + RECORD.to_u32() - WIDE_HIGH }
 }
 
 /// Set for words that are not only ASCII.
@@ -71,7 +71,7 @@ fn letters_of(word: [u8]) -> u32 {
 
 /// How much of each part of an index is written, and the most words that a value has, and bytes if `normalize` writes it.
 @derive(Copy, Eq)
-struct Built { words: u64 = 0, text: u64 = 0, records: u64 = 0, longest: u64 = 0, longest_bytes: u64 = 0 }
+pub struct Built { pub words: u64 = 0, pub text: u64 = 0, pub records: u64 = 0, pub longest: u64 = 0, pub longest_bytes: u64 = 0 }
 
 /// The most entries of `records` that a number of bytes can take: a word has at least one, and two entries at most. There is
 /// one more for each value, but those have an end as well.
@@ -86,8 +86,8 @@ fn entries_of(bytes: u64) -> u64 { bytes * 2 + 2 }
 /// needs room for `entries_of` more. If there is not enough room for the words there is no result, and the caller has to
 /// start again with larger slices.
 @overflow(wrap)
-fn build(
-    src: [u8], move done: Built, mut text: [u8], mut sizes: [u8], mut letters: [u32], mut records: [u16], mut table: [u32],
+pub fn build(
+    src: [u8], move done: Built, mut text: [u8], mut sizes: [u8], mut letters: [i32], mut records: [u16], mut table: [u32],
     mut starts: [u32],
 ) -> Option<Built> {
     let words = Words {}
@@ -129,7 +129,7 @@ fn build(
                     table[slot.to_u64()] = (id + 1).to_u32()
                     starts[id] = done.text.to_u32()
                     sizes[id] = word.len().to_u8()
-                    letters[id] = letters_of(word)
+                    letters[id] = letters_of(word).to_i32()
                     for b in word {
                         text[done.text] = b
                         done.text = done.text + 1
@@ -193,12 +193,11 @@ priv fn same(a: [u8], b: [u8]) -> bool {
 @overflow(wrap)
 fn Index.find(index: Index, word: [u8]) -> Option<u32> {
     let letters = letters_of(word)
-    let wanted = std.simd.u32x8.splat(letters)
+    let wanted = std.simd.i32x16.splat(letters.to_i32())
     let from = 0u64
     let at = 0u64
     while from < index.sizes.len() {
-        let some = (std.simd.u32x8.load_slice(index.letters, from) == wanted).bitmask()
-            | (std.simd.u32x8.load_slice(index.letters, from + 8) == wanted).bitmask() << 8
+        let some = (std.simd.i32x16.load_slice(index.letters, from) == wanted).bitmask()
         if some != 0 {
             let start = at
             for i in from..from + BLOCK {

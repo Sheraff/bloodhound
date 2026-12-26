@@ -186,7 +186,7 @@ fn Words.next(mut w: Words, src: [u8]) -> Found {
 }
 
 /// How many words of a query count.
-fn count_words(query: [u8]) -> u64 {
+pub fn count_words(query: [u8]) -> u64 {
     let words = Words {}
     let count = 0u64
     while count < MAX_TOKENS {
@@ -202,7 +202,7 @@ fn count_words(query: [u8]) -> u64 {
 /// Writes only the words of a query, with a space after each, which means the same. Returns how many bytes that is, and whether
 /// all of it did fit.
 @overflow(wrap)
-fn normalize(query: [u8], mut out: [u8]) -> (u64, bool) {
+pub fn normalize(query: [u8], mut out: [u8]) -> (u64, bool) {
     let words = Words {}
     let at = 0u64
     loop {

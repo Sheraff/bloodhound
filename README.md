@@ -1,8 +1,8 @@
 # Bloodhound
 
 Search for lists of short texts, such as the tracks, artists and albums of a music library. It forgives typos, missing accents,
-missing spaces, and words in any order. The engine is written in [Blood](https://blood-lang.org) and is 13 kB of WebAssembly
-(compressed); with the JavaScript around it, it is 22 kB.
+missing spaces, and words in any order. The engine is written in [Blood](https://blood-lang.org) and is 12 kB of WebAssembly
+(compressed); with the JavaScript around it, it is 21 kB.
 
 ```sh
 npm install "github:Sheraff/bloodhound#semver:^0.1.1"
@@ -119,7 +119,7 @@ It only knows the accents of Latin, Greek and Cyrillic letters. JavaScript has a
 
 ## Build
 
-Needs Blood 0.0.20, Node 24 or later, and Clang 19 or later with `wasm-ld` (`$BLOOD_CC` and `$BLOOD_WASM_LD` if they are not on
+Needs Blood 0.0.23, Node 24 or later, and Clang 19 or later with `wasm-ld` (`$BLOOD_CC` and `$BLOOD_WASM_LD` if they are not on
 `PATH`).
 
 ```sh

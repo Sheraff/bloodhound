@@ -5,7 +5,7 @@ namespace bloodhound
 pub struct List {
     priv text: Vec<u8>
     priv sizes: Vec<u8>
-    priv letters: Vec<u32>
+    priv letters: Vec<i32>
     priv records: Vec<u16>
     /// The most words of a value.
     priv longest: u64
@@ -51,7 +51,7 @@ priv fn List.attempt(items: [str], slots: u64, tabs: bool) -> Option<List> {
     let words = slots / 4 * 3
     let text = std.Vec.filled<u8>(words * 10, 0)
     let sizes = std.Vec.filled<u8>(words, 0)
-    let letters = std.Vec.filled<u32>(words, 0)
+    let letters = std.Vec.filled<i32>(words, 0)
     let records: Vec<u16> = []
     let table = std.Vec.filled<u32>(slots, 0)
     let starts = std.Vec.filled<u32>(words, 0)

@@ -8,7 +8,7 @@ namespace bloodhound.wasm
 /// Returns 0 if there is not enough room for the words. See `build`.
 @export("bh_build")
 pub fn build(
-    src: [u8], mut done: [u32], mut text: [u8], mut sizes: [u8], mut letters: [u32], mut records: [u16], mut table: [u32],
+    src: [u8], mut done: [u32], mut text: [u8], mut sizes: [u8], mut letters: [i32], mut records: [u16], mut table: [u32],
     mut starts: [u32],
 ) -> u32 {
     let before = bloodhound.Built {
@@ -41,7 +41,7 @@ pub fn count_words(query: [u8]) -> u32 { bloodhound.count_words(query).to_u32() 
 /// Returns how many records were found. See `search`.
 @export("bh_search")
 pub fn search(
-    text: [u8], sizes: [u8], letters: [u32], records: [u16], weights: [u32], query: [u8], whole: u32, least: u32, loose: u32,
+    text: [u8], sizes: [u8], letters: [i32], records: [u16], weights: [u32], query: [u8], whole: u32, least: u32, loose: u32,
     mut memory: [u8], mut joins: [u64], mut grades: [u16], mut rest: [u32], mut best: [u64],
 ) -> u32 {
     let index = bloodhound.Index { text, sizes, letters, records }
