@@ -5,33 +5,33 @@ namespace bloodhound.wasm
 
 /// Adds records to the parts of an index. `done` has the number of words, bytes of text, and entries of records so far, and then
 /// the most words and bytes of a value.
-/// Returns 0 if there is not enough room for the words. See `build`.
+/// Returns whether there was enough room for the words. See `build`.
 @export("bh_build")
 pub fn build(
     src: [u8], mut done: [u32], mut text: [u8], mut sizes: [u8], mut letters: [i32], mut records: [u16], mut table: [u32],
     mut starts: [u32],
-) -> u32 {
+) -> bool {
     let before = bloodhound.Built {
         words: done[0].to_u64(), text: done[1].to_u64(), records: done[2].to_u64()
         longest: done[3].to_u64(), longest_bytes: done[4].to_u64()
     }
     let .Some(b) = bloodhound.build(
         src, before, mut text, mut sizes, mut letters, mut records, mut table, mut starts,
-    ) else { return 0 }
+    ) else { return false }
     done[0] = b.words.to_u32()
     done[1] = b.text.to_u32()
     done[2] = b.records.to_u32()
     done[3] = b.longest.to_u32()
     done[4] = b.longest_bytes.to_u32()
-    1
+    true
 }
 
-/// Writes only the words of a query, and how many bytes that is to `size`. Returns 0 if not all of it did fit. See `normalize`.
+/// Writes only the words of a query, and how many bytes that is to `size`. Returns whether all of it did fit. See `normalize`.
 @export("bh_normalize")
-pub fn normalize(query: [u8], mut out: [u8], mut size: [u32]) -> u32 {
+pub fn normalize(query: [u8], mut out: [u8], mut size: [u32]) -> bool {
     let (bytes, whole) = bloodhound.normalize(query, mut out)
     size[0] = bytes.to_u32()
-    if whole { 1 } else { 0 }
+    whole
 }
 
 /// Returns how many words of a query `bh_search` needs room for.
@@ -41,10 +41,10 @@ pub fn count_words(query: [u8]) -> u32 { bloodhound.count_words(query).to_u32() 
 /// Returns how many records were found. See `search`.
 @export("bh_search")
 pub fn search(
-    text: [u8], sizes: [u8], letters: [i32], records: [u16], weights: [u32], query: [u8], whole: u32, least: u32, loose: u32,
+    text: [u8], sizes: [u8], letters: [i32], records: [u16], weights: [u32], query: [u8], whole: bool, least: u32, loose: bool,
     mut memory: [u8], mut joins: [u64], mut grades: [u16], mut rest: [u32], mut best: [u64],
 ) -> u32 {
     let index = bloodhound.Index { text, sizes, letters, records }
-    let request = bloodhound.Request { query, whole: whole != 0, weights, least, loose: loose != 0 }
+    let request = bloodhound.Request { query, whole, weights, least, loose }
     bloodhound.search(index, request, mut memory, mut joins, mut grades, mut rest, mut best).to_u32()
 }
