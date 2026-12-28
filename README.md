@@ -5,7 +5,7 @@ missing spaces, and words in any order. The engine is written in [Blood](https:/
 (compressed); with the JavaScript around it, it is 21 kB.
 
 ```sh
-npm install "github:Sheraff/bloodhound#semver:^0.1.3"
+npm install "github:Sheraff/bloodhound#semver:^0.1.4"
 ```
 
 ```ts
