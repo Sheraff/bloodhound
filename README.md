@@ -5,7 +5,7 @@ missing spaces, and words in any order. The engine is written in [Blood](https:/
 (compressed); with the JavaScript around it, it is 21 kB.
 
 ```sh
-npm install "github:Sheraff/bloodhound#semver:^0.1.4"
+npm install "github:Sheraff/bloodhound#semver:^0.1.5"
 ```
 
 ```ts
@@ -119,8 +119,8 @@ It only knows the accents of Latin, Greek and Cyrillic letters. JavaScript has a
 
 ## Build
 
-Needs Blood 0.0.25, Node 24 or later, and Clang 19 or later with `wasm-ld` (`$BLOOD_CC` and `$BLOOD_WASM_LD` if they are not on
-`PATH`).
+Needs Blood 0.0.26, Node 24 or later, and Clang 18.1.8 or later with `wasm-ld`.
+Set `$BLOOD_CC` and `$BLOOD_WASM_LD` if they are missing from `PATH`.
 
 ```sh
 pnpm install
