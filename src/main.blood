@@ -46,9 +46,8 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     }
     if rest.is_empty() || rest.len() > 2 { std.sys.Stdio.eprintln(HELP); return 2 }
 
-    let text = std.text.from_utf8_lossy(
-        if rest.len() == 2 { std.sys.Fs.read(rest[1])? } else { std.sys.Stdio.read_all_bytes(std.u64.MAX)?.into_vec() },
-    )
+    let bytes = if rest.len() == 2 { std.sys.Fs.read(rest[1])? } else { std.sys.Stdio.read_all_bytes(std.u64.MAX)?.into_vec() }
+    let text = bytes.into_str_lossy()
     let lines = text.lines()
     let out = std.bytes.Bytes.new()
     for m in List.from_tabs(lines).search(rest[0], std.num.min(limit, lines.len())) {

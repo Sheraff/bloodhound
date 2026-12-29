@@ -16,10 +16,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
-  BLOOD: 0.0.25
+  BLOOD: 0.0.26
   BLOOD_CC: clang-19
   BLOOD_WASM_LD: wasm-ld-19
-  CHECKSUM: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+  CHECKSUM: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
 
 jobs:
   test:
@@ -31,7 +31,6 @@ jobs:
         with:
           node-version: 26
 
-      # Clang 18 does not understand what Blood 0.0.20 makes for WebAssembly.
       - name: Install Clang and wasm-ld
         run: |
           sudo apt-get update -q
