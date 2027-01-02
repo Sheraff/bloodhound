@@ -5,7 +5,7 @@ missing spaces, and words in any order. The engine is written in [Blood](https:/
 (compressed); with the JavaScript around it, it is 21 kB.
 
 ```sh
-npm install "github:Sheraff/bloodhound#semver:^0.1.5"
+npm install "github:Sheraff/bloodhound#semver:^0.1.6"
 ```
 
 ```ts
@@ -71,14 +71,14 @@ What is left is mostly not known from the query: a single word of an album's nam
 
 | | creep | radiohead creep | bohemain rhapsody | let me down slowly | To prepare | Memory after that |
 |---|---|---|---|---|---|---|
-| **Bloodhound** | 0.9 ms | 1.5 ms | 0.9 ms | 2.2 ms | 76 ms | 5.2 MB |
+| **Bloodhound** | 0.9 ms | 1.5 ms | 0.9 ms | 2.2 ms | 76 ms | 4.3 MB |
 | Before | 500 ms | 1420 ms | 1541 ms | 1661 ms | 64 ms | 8.0 MB |
 | Fuse.js | 620 ms | 2215 ms | 2624 ms | 2685 ms | 76 ms | 57 MB |
 | Fuse.js, extended search | 364 ms | 611 ms | 496 ms | 445 ms | 104 ms | 39 MB |
 | uFuzzy | 4.3 ms | 5.7 ms | 3.9 ms | 5.2 ms | 93 ms | 8.0 MB |
 | MiniSearch | 0.2 ms | 1.2 ms | 1.5 ms | 9.8 ms | 949 ms | 106 MB |
 
-While Bloodhound prepares, it has up to 10.7 MB of WebAssembly memory, and 10.3 MB of text taken from the list. Those of the
+While Bloodhound prepares, it has up to 8.9 MB of WebAssembly memory, and 10.3 MB of text taken from the list. Those of the
 others were not measured.
 
 In Chrome, preparing that list in a worker keeps the page busy for about 35 ms, the first answer comes after about 110 ms, and those while
@@ -119,7 +119,7 @@ It only knows the accents of Latin, Greek and Cyrillic letters. JavaScript has a
 
 ## Build
 
-Needs Blood 0.0.26, Node 24 or later, and Clang 18.1.8 or later with `wasm-ld`.
+Needs Blood 0.0.30, Node 24 or later, and Clang 18.1.8 or later with `wasm-ld`.
 Set `$BLOOD_CC` and `$BLOOD_WASM_LD` if they are missing from `PATH`.
 
 ```sh

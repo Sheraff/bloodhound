@@ -1,6 +1,6 @@
 {
 	"name": "@sheraff/bloodhound",
-	"version": "0.1.5",
+	"version": "0.1.6",
 	"description": "Typo-tolerant search over lists, in a small WebAssembly module",
 	"license": "MIT",
 	"type": "module",

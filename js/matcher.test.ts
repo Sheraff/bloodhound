@@ -364,6 +364,32 @@ test("memory that there was not enough of is not counted", async () => {
 	assert.equal(matcher.size, fresh.size)
 })
 
+test("a search after the engine failed", async () => {
+	const items = Array.from({ length: 200 }, (_, i) => `radiohead creep ${i}`)
+	const fresh = await createMatcher(items)
+	const { Instance } = WebAssembly
+	const instances: WebAssembly.Instance[] = []
+	WebAssembly.Instance = class extends Instance {
+		constructor(...args: ConstructorParameters<typeof Instance>) {
+			super(...args)
+			instances.push(this)
+		}
+	}
+	try {
+		const matcher = await createMatcher(items)
+		for (const query of ["radiohed 7", "creep 12"]) {
+			// Nothing is known to make the engine fail, except for an address outside of its memory.
+			const { bh_count_words } = instances.at(-1)!.exports as Record<string, (...args: number[]) => number>
+			assert.throws(() => bh_count_words!(0xffffff00, 100), WebAssembly.RuntimeError)
+			assert.throws(() => matcher.search(query), WebAssembly.RuntimeError)
+			assert.deepEqual(matcher.search(query), fresh.search(query))
+			assert.equal(matcher.size, fresh.size)
+		}
+	} finally {
+		WebAssembly.Instance = Instance
+	}
+})
+
 test("what does not count in a query can be of any length", async () => {
 	const long = Array.from({ length: 400 }, (_, i) => `ab${i}`).join(" ")
 	const amps = "a&b".repeat(900)
