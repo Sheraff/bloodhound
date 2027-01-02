@@ -6,11 +6,14 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { gzipSync } from "node:zlib"
 
 const root = new URL("..", import.meta.url).pathname
+// Each list has an instance with a stack of its own. The engine uses up to 69 KiB, most of it for `matters` in src/rank.blood. The
+// stack is at the start of memory, so that going past its end is a trap.
+const STACK = String(128 * 1024)
 const run = (command, ...args) => execFileSync(command, args, { cwd: root, stdio: ["ignore", "ignore", "inherit"] })
 
 mkdirSync(`${root}dist`, { recursive: true })
 const file = `${root}dist/bloodhound.wasm`
-run("blood", "build", "bloodhound.wasm", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "s", "--lto", "full", "-o", file)
+run("blood", "build", "bloodhound.wasm", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "s", "--lto", "full", "--wasm-stack-size", STACK, "-o", file)
 const wasm = readFileSync(file)
 writeFileSync(`${root}js/engine.ts`, `// Made by scripts/build.mjs.\nconst engine: string = "${wasm.toString("base64")}"\nexport default engine\n`)
 console.log(`wasm: ${wasm.length} bytes, ${gzipSync(wasm, { level: 9 }).length} compressed`)

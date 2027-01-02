@@ -11,8 +11,8 @@ pub struct Index {
     pub text: [u8]
     /// Their sizes in bytes.
     pub sizes: [u8]
-    /// Which characters they have, by `letter_bit`. Signed, as there are no vectors of 16 `u32`.
-    pub letters: [i32]
+    /// Which characters they have, by `letter_bit`.
+    pub letters: [u32]
     /// The words of each value that has any, after `FIELD + n`, or `RECORD + n` for the first of a record.
     ///
     /// Words from `WIDE` on take two entries. The first has the remainder of dividing what is above `WIDE` by `WIDE_CODES`, so
@@ -87,7 +87,7 @@ fn entries_of(bytes: u64) -> u64 { bytes * 2 + 2 }
 /// start again with larger slices.
 @overflow(wrap)
 pub fn build(
-    src: [u8], move done: Built, mut text: [u8], mut sizes: [u8], mut letters: [i32], mut records: [u16], mut table: [u32],
+    src: [u8], move done: Built, mut text: [u8], mut sizes: [u8], mut letters: [u32], mut records: [u16], mut table: [u32],
     mut starts: [u32],
 ) -> Option<Built> {
     let words = Words {}
@@ -129,7 +129,7 @@ pub fn build(
                     table[slot.to_u64()] = (id + 1).to_u32()
                     starts[id] = done.text.to_u32()
                     sizes[id] = word.len().to_u8()
-                    letters[id] = letters_of(word).to_i32()
+                    letters[id] = letters_of(word)
                     for b in word {
                         text[done.text] = b
                         done.text = done.text + 1
@@ -193,11 +193,11 @@ priv fn same(a: [u8], b: [u8]) -> bool {
 @overflow(wrap)
 fn Index.find(index: Index, word: [u8]) -> Option<u32> {
     let letters = letters_of(word)
-    let wanted = std.simd.i32x16.splat(letters.to_i32())
+    let wanted = std.simd.u32x16.splat(letters)
     let from = 0u64
     let at = 0u64
     while from < index.sizes.len() {
-        let some = (std.simd.i32x16.load_slice(index.letters, from) == wanted).bitmask()
+        let some = (std.simd.u32x16.load_slice(index.letters, from) == wanted).bitmask()
         if some != 0 {
             let start = at
             for i in from..from + BLOCK {

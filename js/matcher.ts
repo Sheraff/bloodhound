@@ -133,6 +133,8 @@ export class Matcher {
 	#threshold: number
 	#fill: boolean
 	#count: number
+	/** Whether the engine failed, after which the instance refuses to do anything more. */
+	#failed = false
 
 	constructor(module: WebAssembly.Module, source: Source) {
 		this.#module = module
@@ -177,6 +179,25 @@ export class Matcher {
 		return this.#memory.size
 	}
 
+	/** Calls the engine. */
+	#call<T>(run: (engine: Exports) => T): T {
+		this.#failed = true
+		const result = run(this.#memory.exports)
+		this.#failed = false
+		return result
+	}
+
+	/** Moves the index to a new instance, where everything has the same address. What was remembered may be wrong, so it stays behind. */
+	#renew() {
+		const memory = new Memory(this.#module)
+		const start = memory.take(this.#grades - this.#fixed[0]!)
+		const length = this.#query[0] - start
+		memory.bytes(start, length).set(this.#memory.bytes(start, length))
+		this.#memory = memory
+		this.#room = 0
+		this.#failed = false
+	}
+
 	/** Puts a query in memory. If there is no room for all of it, only its words go there, and if those do not fit, the first ones. */
 	#write(folded: string): [...Slice, whole: boolean] {
 		const [at, room] = this.#query
@@ -196,18 +217,19 @@ export class Matcher {
 
 	/** The best matches, the best first. */
 	search(query: string): Match[] {
+		if (this.#failed) this.#renew()
 		const [at, written, whole] = this.#write(foldQuery(query))
-		const words = this.#memory.exports.bh_count_words(at, written)
+		const words = this.#call(engine => engine.bh_count_words(at, written))
 		if (words > this.#room) {
 			this.#memory.take((words - this.#room) * this.#words * 2)
 			this.#room = words
 		}
 		if (!words) return []
 		const run = (least: number, loose: boolean): Match[] => {
-			const found = this.#memory.exports.bh_search(
+			const found = this.#call(engine => engine.bh_search(
 				...this.#fixed, at, written, whole ? 1 : 0, least, loose ? 1 : 0,
 				...this.#state, this.#grades, this.#room * this.#words, ...this.#rest, ...this.#best,
-			)
+			))
 			// Each result is a number of 64 bits, with the place in the low half and the score in the high one.
 			const best = new Uint32Array(this.#memory.exports.memory.buffer, this.#best[0], found * 2)
 			return Array.from({ length: found }, (_, i) => ({ index: best[i * 2]!, score: best[i * 2 + 1]! / PERFECT }))
